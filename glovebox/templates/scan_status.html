@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Reading receipt{% endblock %}
+{% block head %}{% if s.status in ('queued', 'reading') %}<meta http-equiv="refresh" content="2">{% endif %}{% endblock %}
+{% block body %}
+<h1>{{ {'queued': 'Getting ready…', 'reading': 'Reading your receipt…', 'failed': "Couldn't read that receipt", 'discarded': 'Receipt discarded'}.get(s.status, 'Receipt') }}</h1>
+<div class="photos">
+  {% for p in s.files %}{% if p.thumb %}<img class="ph" src="{{ url_for('web.scan_photo', sid=s.id, pid=p.id, size='thumb') }}" alt="Page {{ loop.index }}">{% else %}<span class="ph pdf">PDF</span>{% endif %}{% endfor %}
+</div>
+{% if s.status in ('queued', 'reading') %}
+<p class="lede">This usually takes 5 to 20 seconds a page. This page moves on by itself; you can also leave and come back from Home.</p>
+{% elif s.status == 'failed' %}
+<p class="lede">{{ s.error }}</p>
+<div class="btnrow">
+  <a class="btn primary" href="{{ url_for('web.log', scan=s.id) }}">Type it in (keeps the photo)</a>
+  <form method="post" action="{{ url_for('web.scan_retry', sid=s.id) }}">{{ guard() }}<button class="btn">Try reading again</button></form>
+  <a class="btn" href="{{ url_for('web.scan_new') }}">Take a new photo</a>
+</div>
+{% endif %}
+{% if s.status != 'discarded' %}
+<form class="btnrow" method="post" action="{{ url_for('web.scan_discard', sid=s.id) }}" data-confirm="Discard this receipt and its photo?">{{ guard() }}<button class="btn danger">Discard</button></form>
+{% endif %}
+{% endblock %}

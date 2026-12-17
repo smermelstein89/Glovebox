@@ -1,0 +1,115 @@
+{% extends "base.html" %}
+{% from "_m.html" import badge, when, entry_link with context %}
+{% block title %}Home{% endblock %}
+{% block body %}
+{% if whatsnew %}
+<div class="notice info">
+  <p><b>Updated to v{{ whatsnew.version }}.</b> {{ whatsnew.notes[:4]|join(' ') }}</p>
+  <form method="post" action="{{ url_for('web.whatsnew_dismiss') }}">{{ guard() }}<button class="btn small">Got it</button></form>
+  <a href="{{ url_for('web.help_page') }}#versions">All versions</a>
+</div>
+{% endif %}
+{% for sc in scans_ready %}
+<div class="notice info"><p>{% if sc.status == 'failed' %}A receipt couldn't be read.{% else %}A receipt from {{ sc.created_at[:10] }} has been read and is waiting for you to check it.{% endif %}</p>
+  <a class="btn small" href="{{ url_for('web.scan_status', sid=sc.id) }}">{{ 'See why' if sc.status == 'failed' else 'Check and save' }}</a></div>
+{% endfor %}
+{% if scans_reading %}<div class="notice info"><p>Reading {{ scans_reading|length }} receipt{{ 's' if scans_reading|length > 1 }}…</p>
+  <a href="{{ url_for('web.scan_status', sid=scans_reading[0].id) }}">Watch</a></div>{% endif %}
+{% if has_sample %}
+<div class="notice info"><p>These are sample cars, so you can try things out.</p>
+  <form method="post" action="{{ url_for('web.settings') }}" data-confirm="Remove the sample cars and everything logged on them?">{{ guard() }}
+    <input type="hidden" name="action" value="clear_sample"><button class="btn small">Clear sample data</button></form></div>
+{% endif %}
+
+{% if not cars %}
+<div class="hero">
+  {% include "_gauge.svg" %}
+  <h1>No cars yet</h1>
+  <p>Add a car to start its service history.</p>
+  <div><a class="btn primary" href="{{ url_for('web.car_new') }}">Add a car</a></div>
+</div>
+{% else %}
+
+<section aria-labelledby="att">
+  <div class="head"><h2 id="att">Needs attention</h2><a href="{{ url_for('web.reminders') }}">All reminders</a></div>
+  {% if attention %}
+  <ul class="list">
+    {% for x in attention %}
+    <li><div class="row">
+      <a class="main" href="{{ url_for('web.explain', what='reminder', id=x.r.id) }}">
+        <b>{{ x.r.name }}</b><small>{{ car_label(x.car) }} · {{ logic.due_summary(x.due, du) }}</small></a>
+      <span class="side">{{ badge(x.due.status) }}
+        <a href="{{ url_for('web.log', reminder=x.r.id) }}">Log it</a></span>
+    </div></li>
+    {% endfor %}
+  </ul>
+  {% elif reminder_count and not unknown %}
+  <p class="card"><span class="badge ok"><i aria-hidden="true">✓</i>All caught up</span> Nothing is due in the next 30 days.</p>
+  {% elif not reminder_count %}
+  <div class="empty"><p>No reminders yet. The starter set covers oil, tires, filters, brakes, coolant and registration.</p>
+    <a class="btn" href="{{ url_for('web.reminders') }}">Set up reminders</a></div>
+  {% endif %}
+  {% if unknown %}
+  <p class="card"><span class="badge unknown"><i aria-hidden="true">?</i>{{ unknown }} need a start</span>
+    Glovebox doesn't know when {{ 'this was' if unknown == 1 else 'these were' }} last done yet.
+    <a href="{{ url_for('web.reminders') }}">Set the last time</a>, or log the work.</p>
+  {% endif %}
+</section>
+
+<section aria-labelledby="carsh">
+  <div class="head"><h2 id="carsh">Mileage</h2><a href="{{ url_for('web.cars') }}">Your cars</a></div>
+  <div class="cars">
+  {% for c in cars %}
+    <article class="carcard">
+      <div class="name"><b>{{ car_label(c.car) }}</b><small>{{ [c.car.year, c.car.make, c.car.model]|select|join(' ') }}</small></div>
+      {% if c.est %}
+      <a class="odo" href="{{ url_for('web.explain', what='odometer', car=c.car.id) }}" aria-label="About {{ c.est.odometer|num(0) }} {{ du }}. Tap to see how this is worked out.">
+        {% for ch in "%06d"|format(c.est.odometer|int) %}<span class="dg" aria-hidden="true">{{ ch }}</span>{% endfor %}<span class="u" aria-hidden="true">{{ du }}</span></a>
+      <p class="meta">
+        {% if c.est.estimated %}Estimated from {{ c.est.from.odometer|num }} on {{ c.est.from.date|d(False) }}{% else %}Read {{ c.est.from.date|rel }}{% endif %}
+        {% if c.pace %} · <a href="{{ url_for('web.explain', what='pace', car=c.car.id) }}">about {{ c.pace.per_month|num(0) }} {{ du }} a month</a>{% endif %}
+      </p>
+      {% else %}
+      <p class="meta">No mileage recorded yet.</p>
+      {% endif %}
+      <div class="acts">
+        <a class="btn small primary" href="{{ url_for('web.log', car=c.car.id) }}">Log work</a>
+        <a class="btn small" href="{{ url_for('web.scan_new', car=c.car.id) }}">Scan receipt</a>
+        <a class="btn small" href="{{ url_for('web.log', kind='mileage', car=c.car.id) }}">Update mileage</a>
+        <a class="btn small" href="{{ url_for('web.log', kind='fuel', car=c.car.id) }}">Fill-up</a>
+      </div>
+    </article>
+  {% endfor %}
+  </div>
+</section>
+
+<section aria-labelledby="money">
+  <div class="head"><h2 id="money">Spending</h2><a href="{{ url_for('web.reports') }}">Reports</a></div>
+  <div class="tiles">
+    <a class="tile" href="{{ url_for('web.explain', what='spend', period='year') }}"><small>Repairs &amp; maintenance, {{ today.year }}</small><b>{{ spend_year|money(False) }}</b><span class="why">How this adds up</span></a>
+    <a class="tile" href="{{ url_for('web.explain', what='fuel', period='year') }}"><small>Fuel, {{ today.year }}</small><b>{{ fuel_year|money(False) }}</b><span class="why">How this adds up</span></a>
+    <a class="tile" href="{{ url_for('web.explain', what='cpm', period='last12') }}"><small>Upkeep per {{ du }}, last 12 months</small><b>{{ cpm|money if cpm is not none else '—' }}</b><span class="why">How it's worked out</span></a>
+  </div>
+</section>
+
+<section aria-labelledby="recent">
+  <div class="head"><h2 id="recent">Recent work</h2><a href="{{ url_for('web.history') }}">Full history</a></div>
+  <form class="field" method="get" action="{{ url_for('web.history') }}" role="search">
+    <label for="q" class="sr">When was something last done?</label>
+    <input type="search" id="q" name="q" placeholder="When was… last done? Try “brakes” or “rotation”">
+  </form>
+  {% if recent %}
+  <ul class="list">
+    {% for e in recent %}
+    <li><a class="row" href="{{ entry_link(e) }}">{{ when(e.date) }}
+      <span class="main"><b>{{ e.title }}</b><small>{{ car_label(G.car_by_id[e.car_id]) }}{% if e.shop %} · {{ e.shop }}{% endif %}{% if e.odometer is not none %} · {{ e.odometer|num }} {{ du }}{% endif %}</small></span>
+      <span class="side num">{{ e.amount|money if e.amount is not none else '' }}{% if e.kind == 'fuel' %}<span class="kind">Fuel</span>{% endif %}</span></a></li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <div class="empty"><p>Nothing logged yet. Start with the latest receipt and work backwards.</p>
+    <a class="btn primary" href="{{ url_for('web.log') }}">Log work</a></div>
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}

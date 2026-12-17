@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% block title %}Settings</div>
+{% endblock %}
+{% block body %}
+<h1>Settings</h1>
+<div class="stack">
+
+<form class="f card" method="post">{{ guard() }}<input type="hidden" name="action" value="prefs">
+  <h2>Units</h2>
+  <p class="hint">Labels only: numbers you've already logged aren't converted.</p>
+  <div class="two">
+    <div class="field"><label for="distance_unit">Distance</label><select id="distance_unit" name="distance_unit">
+      <option value="mi" {% if s.distance_unit == 'mi' %}selected{% endif %}>Miles (mi)</option>
+      <option value="km" {% if s.distance_unit == 'km' %}selected{% endif %}>Kilometres (km)</option></select></div>
+    <div class="field"><label for="volume_unit">Fuel</label><select id="volume_unit" name="volume_unit">
+      <option value="gal" {% if s.volume_unit == 'gal' %}selected{% endif %}>Gallons (gal)</option>
+      <option value="L" {% if s.volume_unit == 'L' %}selected{% endif %}>Litres (L)</option></select></div>
+  </div>
+  <div class="two">
+    <div class="field"><label for="currency">Currency</label><select id="currency" name="currency">
+      {% for code, sym in currencies.items() %}<option value="{{ code }}" {% if s.currency == code %}selected{% endif %}>{{ code }} ({{ sym }})</option>{% endfor %}</select></div>
+    <div class="field"><label for="default_sort">History starts sorted by</label><select id="default_sort" name="default_sort">
+      {% for k, label in sorts.items() %}{% for d, dl in (('desc', 'newest/highest first'), ('asc', 'oldest/lowest first')) %}
+      <option value="{{ k }}-{{ d }}" {% if s.default_sort == k ~ '-' ~ d %}selected{% endif %}>{{ label }}, {{ dl }}</option>{% endfor %}{% endfor %}</select></div>
+  </div>
+  <button class="btn primary">Save settings</button>
+</form>
+
+<form class="f card" method="post" id="categories">{{ guard() }}<input type="hidden" name="action" value="categories">
+  <h2>Categories</h2>
+  <p class="hint">Rename them to suit you. Untick to hide one from the Log form (past entries keep it).</p>
+  {% for c in categories %}
+  <div class="field">
+    <label class="sr" for="name_{{ c.id }}">Category name</label>
+    <div class="datebtns">
+      <input type="checkbox" name="show_{{ c.id }}" value="1" {% if not c.hidden %}checked{% endif %} aria-label="Show {{ c.name }}">
+      <input type="text" id="name_{{ c.id }}" name="name_{{ c.id }}" value="{{ c.name }}">
+    </div>
+  </div>
+  {% endfor %}
+  <div class="field"><label for="new_category">Add a category</label><input type="text" id="new_category" name="new_category" placeholder="e.g. Towing"></div>
+  <button class="btn primary">Save categories</button>
+</form>
+
+<section class="card stack" id="export">
+  <h2>Export</h2>
+  <p class="hint">Download everything to keep a copy or move it to another Glovebox. The JSON and zip can be imported back in.</p>
+  <div class="btnrow">
+    <a class="btn" href="{{ url_for('web.export_json') }}">JSON (all data)</a>
+    <a class="btn" href="{{ url_for('web.export_zip') }}">Zip: JSON + photos</a>
+    <a class="btn" href="{{ url_for('web.export_csv') }}">CSV (for spreadsheets)</a>
+  </div>
+</section>
+
+<section class="card stack" id="backups">
+  <h2>Backups</h2>
+  <p class="hint">Glovebox copies its data file before the first change each day and before every import, restore and update. It keeps the newest {{ cfg.backup_keep }}. Photos aren't in these copies: use the zip export, or Proxmox backups of the container.</p>
+  <form method="post">{{ guard() }}<input type="hidden" name="action" value="backup"><button class="btn">Back up now</button></form>
+  {% if backups %}
+  <ul class="list">
+    {% for b in backups %}
+    <li><div class="row"><span class="main"><a href="{{ url_for('web.backup_download', name=b.name) }}">{{ b.name }}</a><small>{{ b.when.strftime('%b %-d, %Y %-I:%M %p') }} · {{ (b.bytes / 1024)|round|int }} KB</small></span>
+      <form method="post" data-confirm="Replace all current data with {{ b.name }}? A backup of the current data is made first.">{{ guard() }}
+        <input type="hidden" name="action" value="restore"><input type="hidden" name="name" value="{{ b.name }}">
+        <button class="btn small">Restore</button></form></div></li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+</section>
+
+{% if has_sample %}
+<form class="card" method="post" data-confirm="Remove the sample cars and everything logged on them?">{{ guard() }}<input type="hidden" name="action" value="clear_sample">
+  <h2>Sample data</h2><p class="hint">Removes the sample cars and their records. Your own cars aren't touched.</p>
+  <button class="btn danger">Clear sample data</button></form>
+{% endif %}
+
+<section class="card stack">
+  <h2>Access</h2>
+  <p>Open Glovebox at <b>http://{{ request.host }}</b> on your home network, or from anywhere through Tailscale.</p>
+  <p class="hint">Sign-in is {{ 'on' if login_on else 'off' }}. {{ 'Turn it off' if login_on else 'Turn it on' }} by editing <code>/etc/glovebox/glovebox.env</code> (see the README).</p>
+</section>
+</div>
+{% endblock %}

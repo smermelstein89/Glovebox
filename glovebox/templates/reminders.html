@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% from "_m.html" import badge with context %}
+{% block title %}Reminders{% endblock %}
+{% block body %}
+<div class="head"><h1>Reminders</h1><a class="btn primary small" href="{{ url_for('web.reminder_form') }}">Add reminder</a></div>
+<p class="lede">Each reminder is due after a distance, a number of months, or whichever comes first. Logging matching work resets it.</p>
+{% for grp in groups %}
+<section>
+  <div class="head"><h2>{{ car_label(grp.car) }}</h2>
+    {% if grp.est %}<a href="{{ url_for('web.explain', what='odometer', car=grp.car.id) }}">≈ {{ grp.est.odometer|num(0) }} {{ du }} now</a>{% endif %}</div>
+  {% if grp.rows %}
+  <div class="rems">
+    {% for x in grp.rows %}
+    <article class="rem-card">
+      <div class="top-line"><a href="{{ url_for('web.reminder_form', rid=x.r.id) }}">{{ x.r.name }}</a>{{ badge(x.due.status) }}</div>
+      {{ charts.progress(x.due.fraction, x.due.status) }}
+      <a href="{{ url_for('web.explain', what='reminder', id=x.r.id) }}">{{ logic.due_summary(x.due, du) }}</a>
+      <small>Every {{ [ (x.r.every_distance|num ~ ' ' ~ du) if x.r.every_distance else '', (x.r.every_months ~ ' months') if x.r.every_months else '']|select|join(' or ') }}
+        {% if x.due.last %} · last done {{ x.due.last.date|d if x.due.last.date else '' }}{% if x.due.last.odometer is not none %} at {{ x.due.last.odometer|num }} {{ du }}{% endif %}{% endif %}
+        {% if x.due.est_date and x.due.distance_left and x.due.distance_left > 0 %} · at your pace, around {{ x.due.est_date|d }}{% endif %}</small>
+      <div class="btnrow">
+        <a class="btn small primary" href="{{ url_for('web.log', reminder=x.r.id) }}">Log it</a>
+        <a class="btn small" href="{{ url_for('web.reminder_form', rid=x.r.id) }}">{{ 'Set last done' if x.due.status == 'unknown' else 'Edit' }}</a>
+      </div>
+    </article>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="empty"><p>No reminders for {{ car_label(grp.car) }} yet.</p>
+    <form method="post" action="{{ url_for('web.reminders_starter') }}">{{ guard() }}<input type="hidden" name="car_id" value="{{ grp.car.id }}">
+      <button class="btn primary">Add starter reminders</button></form>
+    <p><a href="{{ url_for('web.reminder_form', car=grp.car.id) }}">or add one yourself</a></p></div>
+  {% endif %}
+</section>
+{% else %}
+<div class="empty"><p>Add a car first.</p><a class="btn primary" href="{{ url_for('web.car_new') }}">Add a car</a></div>
+{% endfor %}
+{% endblock %}

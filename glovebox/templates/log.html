@@ -1,0 +1,181 @@
+{% extends "base.html" %}
+{% from "_m.html" import field, num_field, date_field, select_field, textarea, delete_form, checkmark with context %}
+{% set editing = v.get('id') %}
+{% set heading = {'service': 'work', 'fuel': 'fill-up', 'mileage': 'mileage'}[v.kind] %}
+{% block title %}{{ 'Edit' if editing else 'Log' }} {{ heading }}{% endblock %}
+{% block body %}
+<h1>{{ 'Edit' if editing else 'Log' }} {{ heading }}</h1>
+{% if scan %}
+<nav class="seg" aria-label="What is this receipt for?">
+  <a href="{{ url_for('web.log', scan=scan.id, kind='service') }}" {% if v.kind=='service' %}aria-current="page"{% endif %}>Work</a>
+  <a href="{{ url_for('web.log', scan=scan.id, kind='fuel') }}" {% if v.kind=='fuel' %}aria-current="page"{% endif %}>Fill-up</a>
+</nav>
+<section class="card scanbox">
+  <div class="photos">{% for p in scan.files %}<a href="{{ url_for('web.scan_photo', sid=scan.id, pid=p.id) }}" target="_blank" rel="noopener">{% if p.thumb %}<img class="ph" src="{{ url_for('web.scan_photo', sid=scan.id, pid=p.id, size='thumb') }}" alt="Receipt page {{ loop.index }}">{% else %}<span class="ph pdf">PDF</span>{% endif %}</a>{% endfor %}</div>
+  <div class="stack">
+    {% if scan.status == 'failed' %}<p><b>The receipt couldn't be read</b>, so type it in below. The photo is kept with the visit.</p>
+    {% else %}<p><b>Read from your receipt.</b> Look over everything, especially the fields marked <span class="chk">▲ Check this</span>, then Save. Nothing is saved until you do.</p>{% endif %}
+    {% for w in v.get('scan_warnings', []) %}<p class="warn">{{ w }}</p>{% endfor %}
+    {% if v.get('duplicate') %}<p class="warn">You already logged a visit for this car on {{ v.duplicate.date|d }}{% if v.duplicate.shop %} at {{ v.duplicate.shop }}{% endif %}. <a href="{{ url_for('web.visit', vid=v.duplicate.id) }}">Open it</a> to check this isn't the same one.</p>{% endif %}
+    {% if scan.text %}<details><summary>Show the text that was read</summary><pre class="copy">{{ scan.text }}</pre></details>{% endif %}
+    <form method="post" action="{{ url_for('web.scan_discard', sid=scan.id) }}" data-confirm="Discard this receipt and its photo?">{{ guard() }}<button class="btn small danger">Discard receipt</button></form>
+  </div>
+</section>
+{% elif not editing %}
+<a class="btn block scanbtn" href="{{ url_for('web.scan_new', car=v.car_id) }}">Scan a receipt instead</a>
+<nav class="seg" aria-label="What are you logging?">
+  <a href="{{ url_for('web.log', car=v.car_id) }}" {% if v.kind=='service' %}aria-current="page"{% endif %}>Work</a>
+  <a href="{{ url_for('web.log', kind='fuel', car=v.car_id) }}" {% if v.kind=='fuel' %}aria-current="page"{% endif %}>Fill-up</a>
+  <a href="{{ url_for('web.log', kind='mileage', car=v.car_id) }}" {% if v.kind=='mileage' %}aria-current="page"{% endif %}>Mileage</a>
+</nav>
+{% else %}<p class="lede">{{ car_label(G.car_by_id[v.car_id]) }}</p>{% endif %}
+
+{% if errors %}<div class="notice error" role="alert"><p>Nothing was saved yet. Fix the {{ 'item' if errors|length == 1 else errors|length ~ ' items' }} marked below.</p></div>{% endif %}
+
+<form class="f" method="post" action="{{ request.full_path if not editing else request.path }}" enctype="multipart/form-data" novalidate data-dirty>
+  {{ guard() }}
+  <button class="sr" name="action" value="save" tabindex="-1" aria-hidden="true">Save</button>
+  <input type="hidden" name="kind" value="{{ v.kind }}">
+  {% if v.get('scan_id') %}<input type="hidden" name="scan_id" value="{{ v.scan_id }}">{% endif %}
+  {% set cars = G.cars if not editing else G.cars_all %}
+  {% if cars|length > 1 or editing %}
+    <div class="field{% if errors.get('car_id') %} bad{% endif %}{% if 'car_id' in v.get('check', ()) %} check{% endif %}">
+      <label for="car_id">Car</label>
+      <select id="car_id" name="car_id" data-car-select>
+        {% for c in cars %}<option value="{{ c.id }}" {% if c.id == v.car_id %}selected{% endif %}>{{ car_label(c) }}</option>{% endfor %}
+      </select>
+      {% if errors.get('car_id') %}<span class="err">{{ errors.car_id }}</span>{% endif %}
+      {{ checkmark('car_id', v, errors) }}
+    </div>
+  {% else %}
+    <input type="hidden" name="car_id" value="{{ v.car_id }}">
+    <p class="lede">{{ car_label(G.car_by_id[v.car_id]) }}</p>
+  {% endif %}
+
+  {% if v.kind == 'service' and picks %}
+  <div class="chips" aria-label="Quick picks">
+    {% for p in picks %}<a class="chip{% if p.reason == 'due' %} due{% endif %}" href="{{ url_for('web.log', car=v.car_id, cat=p.category_id, desc=p.description) }}"
+       data-pick data-cat="{{ p.category_id or '' }}" data-desc="{{ p.description }}">{{ p.label }}</a>{% endfor %}
+  </div>
+  {% endif %}
+
+  <div class="two">
+    {{ date_field('date', 'Date', v, errors) }}
+    <div class="field{% if errors.get('odometer') %} bad{% endif %}{% if 'odometer' in v.get('check', ()) %} check{% endif %}">
+      <label for="odometer">Odometer ({{ du }}){% if v.kind != 'mileage' %} <span class="muted">optional</span>{% endif %}</label>
+      <input type="text" id="odometer" name="odometer" inputmode="decimal" autocomplete="off" value="{{ v.get('odometer', '') }}"
+             placeholder="{{ 'about ' ~ (est.odometer|num(0)) if est else 'e.g. 42950' }}">
+      {% if est and not editing %}<button type="button" class="link js-only" hidden data-fill="odometer" data-value="{{ est.odometer|int }}">Use {{ est.odometer|num(0) }}</button>{% endif %}
+      {% if errors.get('odometer') %}<span class="err">{{ errors.odometer }}</span>{% endif %}
+      {{ checkmark('odometer', v, errors) }}
+    </div>
+  </div>
+  {% if v.get('odo_warn') %}<label class="check"><input type="checkbox" name="odo_ok" value="1"> This reading is right (e.g. the odometer was replaced)</label>{% endif %}
+
+  {% if v.kind == 'service' %}
+  <fieldset class="field" id="work">
+    <legend class="lab-top">What was done</legend>
+    {% if errors.get('items') %}<span class="err">{{ errors.get('items') }}</span>{% endif %}
+    <div class="items" data-items>
+      {% set visible_ids = categories|map(attribute='id')|list %}
+      {% for it in v['items'] %}
+      <div class="item{% if it.get('check') %} check{% endif %}" data-item>
+        <input type="hidden" name="item_id" value="{{ it.id }}">
+        <div class="cat"><label class="sr" for="cat{{ loop.index }}">Category</label>
+          <select id="cat{{ loop.index }}" name="item_cat">
+            <option value="">Category…</option>
+            {% if it.category_id and it.category_id not in visible_ids and it.category_id in G.cats %}<option value="{{ it.category_id }}" selected>{{ G.cats[it.category_id] }}</option>{% endif %}
+            {% for c in categories %}<option value="{{ c.id }}" {% if c.id == it.category_id %}selected{% endif %}>{{ c.name }}</option>{% endfor %}
+          </select></div>
+        <div class="desc"><label class="sr" for="desc{{ loop.index }}">Work done</label>
+          <input type="text" id="desc{{ loop.index }}" name="item_desc" value="{{ it.description }}" placeholder="e.g. Synthetic oil change"></div>
+        <div class="cost"><label class="sr" for="cost{{ loop.index }}">Cost</label>
+          <input type="text" id="cost{{ loop.index }}" name="item_cost" value="{{ it.cost }}" inputmode="decimal" placeholder="Cost" data-cost></div>
+        {% if car_reminders %}
+        <div class="rem"><label for="rem{{ loop.index }}">Resets reminder</label>
+          <select id="rem{{ loop.index }}" name="item_rem">
+            <option value="auto" {% if it.reminder == 'auto' %}selected{% endif %}>Automatic</option>
+            <option value="none" {% if it.reminder == 'none' %}selected{% endif %}>None</option>
+            {% for r in car_reminders %}<option value="{{ r.id }}" {% if it.reminder == r.id %}selected{% endif %}>{{ r.name }}</option>{% endfor %}
+          </select></div>
+        {% else %}<input type="hidden" name="item_rem" value="auto">{% endif %}
+        {% if it.get('check') %}<span class="chk desc">▲ Check this line</span>{% endif %}
+        {% if errors.get('item_cost_' ~ loop.index0) %}<span class="err">{{ errors.get('item_cost_' ~ loop.index0) }}</span>{% endif %}
+      </div>
+      {% endfor %}
+    </div>
+    <button class="btn small" name="action" value="more" data-add-item>Add another line</button>
+    <p class="calc" data-total-out aria-live="polite"></p>
+  </fieldset>
+
+  <div class="field{% if 'shop' in v.get('check', ()) %} check{% endif %}">
+    <label for="shop">Shop</label>
+    <input type="text" id="shop" name="shop" value="{{ v.shop }}" list="shops" placeholder="e.g. Valley Auto, or DIY" autocomplete="off">
+    <datalist id="shops"><option value="DIY">{% for s in shops %}<option value="{{ s }}">{% endfor %}</datalist>
+    {{ checkmark('shop', v, errors) }}
+  </div>
+
+  <div class="field{% if errors.get('photos') %} bad{% endif %}">
+    <label for="photos">Receipt photos <span class="muted">optional</span></label>
+    {% if v.photos %}
+    <div class="photos">
+      {% for p in v.photos %}
+      <div class="ph">
+        {% if p.thumb %}<img src="{{ url_for('web.photo', pid=p.id, size='thumb') }}" alt="Receipt photo {{ loop.index }}">{% else %}<span class="pdf">PDF</span>{% endif %}
+        <label class="check"><input type="checkbox" name="remove_photo" value="{{ p.id }}" {% if p.id in v.get('remove_photos', ()) %}checked{% endif %}> Remove</label>
+      </div>
+      {% endfor %}
+    </div>
+    {% endif %}
+    {% if scan and v.kind == 'service' %}
+    <div class="photos">
+      {% for p in scan.files %}
+      <div class="ph">
+        {% if p.thumb %}<img src="{{ url_for('web.scan_photo', sid=scan.id, pid=p.id, size='thumb') }}" alt="Receipt page {{ loop.index }}">{% else %}<span class="pdf">PDF</span>{% endif %}
+        <label class="check"><input type="checkbox" name="remove_photo" value="{{ p.id }}" {% if p.id in v.get('remove_photos', ()) %}checked{% endif %}> Don't keep</label>
+      </div>
+      {% endfor %}
+    </div>
+    {% endif %}
+    <input type="file" id="photos" name="photos" accept="image/*,application/pdf" multiple>
+    {% if errors.get('photos') %}<span class="err">{{ errors.photos }}</span>{% else %}<span class="hint">Take a photo or pick one. They're shrunk to save space, and location data is removed.</span>{% endif %}
+  </div>
+
+  <details class="more" {% if v.total or v.notes or errors.get('total') %}open{% endif %}>
+    <summary>More details</summary>
+    {{ num_field('total', 'Receipt total, with tax', v, errors, hint='Leave blank to add up the lines above.') }}
+    {{ textarea('notes', 'Notes', v, errors, placeholder='Warranty, part numbers, what the mechanic said…') }}
+  </details>
+
+  {% elif v.kind == 'fuel' %}
+  <div class="two">
+    {{ num_field('volume', 'Fuel (' ~ vu ~ ')', v, errors, placeholder='e.g. 12.437') }}
+    {{ num_field('cost', 'Total cost', v, errors, placeholder='e.g. 41.02') }}
+  </div>
+  {{ num_field('trip', 'Distance on this tank (' ~ du ~ ')', v, errors, hint='The trip meter, if you reset it at each fill-up. Gives ' ~ econ_unit ~ ' right away.', placeholder='e.g. 362.4') }}
+  <label class="check"><input type="checkbox" name="full_tank" value="1" {% if v.get('full_tank') %}checked{% endif %}> Filled the tank</label>
+  <p class="calc" data-fuel-out data-econ="{{ econ_unit }}" data-du="{{ du }}" data-vu="{{ vu }}" aria-live="polite"></p>
+  <details class="more" {% if v.station or v.notes %}open{% endif %}>
+    <summary>More details</summary>
+    <div class="field"><label for="station">Station</label>
+      <input type="text" id="station" name="station" value="{{ v.station }}" list="shops" placeholder="e.g. Costco">
+      <datalist id="shops">{% for s in shops %}<option value="{{ s }}">{% endfor %}</datalist></div>
+    {{ textarea('notes', 'Notes', v, errors) }}
+  </details>
+
+  {% else %}
+  {{ textarea('notes', 'Note', v, errors, placeholder='Optional, e.g. before the road trip') }}
+  {% endif %}
+
+  <div class="savebar">
+    <button class="btn primary" name="action" value="save">Save</button>
+    <a class="btn" href="{{ url_for('web.visit', vid=v.id) if editing and v.kind == 'service' else url_for('web.home') }}">Cancel</a>
+  </div>
+</form>
+{% if editing %}
+<div class="btnrow noprint">
+  {% if v.kind == 'service' %}{{ delete_form(url_for('web.visit_delete', vid=v.id), 'this visit') }}
+  {% else %}{{ delete_form(url_for('web.simple_delete', kind=v.kind, rid=v.id), 'this entry') }}{% endif %}
+</div>
+{% endif %}
+{% endblock %}

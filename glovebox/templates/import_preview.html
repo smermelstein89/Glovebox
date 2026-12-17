@@ -1,0 +1,90 @@
+{% extends "base.html" %}
+{% block title %}Import preview{% endblock %}
+{% block body %}
+{% set adds = p.plan|selectattr('action', 'equalto', 'add')|list %}
+{% set updates = p.plan|selectattr('action', 'equalto', 'update')|list %}
+{% set skips = p.plan|selectattr('action', 'equalto', 'skip')|list %}
+{% set bad = p.rows|selectattr('errors')|list %}
+{% set ignored = p.rows|selectattr('skip_reason')|list %}
+<h1>Check the import</h1>
+<p class="lede">Read {{ p.rows|length }} rows separated by {{ p.delim }}. Nothing is saved until you press Import.</p>
+
+<form class="f stack" method="post">{{ guard() }}
+  <section class="card stack">
+    <h2>Columns</h2>
+    {% if p.missing %}<p class="err">Needed: {{ p.missing|join(' and ') }}. Pick which column holds it{% if 'car' in p.missing %}, or choose one car for every row below{% endif %}.</p>{% endif %}
+    <table class="tbl">
+      <thead><tr><th>Your column</th><th>Means</th></tr></thead>
+      <tbody>
+      {% for i, header, field in p.headers %}
+        <tr><td class="lead" data-l="Column">{{ header or '(blank header)' }}</td>
+          <td data-l="Means"><label class="sr" for="map_{{ i }}">Meaning of {{ header }}</label>
+            <select id="map_{{ i }}" name="map_{{ i }}"><option value="">Ignore this column</option>
+              {% for f, label in fields.items() %}<option value="{{ f }}" {% if f == field %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% if p.unknown %}<p class="hint">Not recognised, so ignored unless you pick a meaning: {{ p.unknown|join(', ') }}.</p>{% endif %}
+    <div class="field"><label for="default_car">Car for rows without one</label>
+      <select id="default_car" name="default_car"><option value="">None</option>
+        {% for c in G.cars_all %}<option value="{{ c.id }}" {% if job.default_car == c.id %}selected{% endif %}>{{ car_label(c) }}</option>{% endfor %}</select></div>
+  </section>
+
+  {% if p.car_map %}
+  <section class="card stack">
+    <h2>Cars</h2>
+    {% for name, cid in p.car_map.items() %}
+    <div class="field"><label for="car_{{ loop.index }}">“{{ name }}” is</label>
+      <select id="car_{{ loop.index }}" name="car_{{ name }}">
+        <option value="__new__" {% if cid == '__new__' %}selected{% endif %}>A new car called “{{ name }}”</option>
+        {% for c in G.cars_all %}<option value="{{ c.id }}" {% if cid == c.id %}selected{% endif %}>{{ car_label(c) }}</option>{% endfor %}
+      </select></div>
+    {% endfor %}
+  </section>
+  {% endif %}
+
+  <section class="card stack">
+    <h2>Already in Glovebox?</h2>
+    <p class="hint">A duplicate is the same car, date, odometer and shop (fuel and mileage: same car, date and odometer).</p>
+    {% for val, label in (('skip', 'Skip duplicates'), ('update', 'Update the existing entry'), ('add', 'Add anyway')) %}
+    <label class="check"><input type="radio" name="mode" value="{{ val }}" {% if job.mode == val %}checked{% endif %}> {{ label }}</label>
+    {% endfor %}
+  </section>
+
+  <section class="card stack">
+    <h2>What will happen</h2>
+    <p><b>{{ adds|length }}</b> to add · <b>{{ updates|length }}</b> to update · <b>{{ skips|length }}</b> duplicates skipped ·
+       <b>{{ bad|length }}</b> rows with problems · <b>{{ ignored|length }}</b> summary rows ignored</p>
+    {% if bad %}
+    <h3>Rows with problems (not imported)</h3>
+    <ul>{% for r in bad %}<li>Row {{ r.row }}: {{ r.errors|join('; ') }}</li>{% endfor %}</ul>
+    <p class="hint">Fix them in your spreadsheet and paste again, or import the rest now.</p>
+    {% endif %}
+    {% if ignored %}<p class="hint">Ignored: {% for r in ignored %}row {{ r.row }}{{ ', ' if not loop.last }}{% endfor %} (look like totals).</p>{% endif %}
+    {% if p.plan %}
+    <table class="tbl">
+      <thead><tr><th>Rows</th><th>Car</th><th>Date</th><th>What</th><th class="r">Cost</th><th>Action</th></tr></thead>
+      <tbody>
+      {% for item in p.plan[:200] %}
+        {% set r0 = item.rows[0] %}
+        <tr><td data-l="Rows">{{ item.rows|map(attribute='row')|join(', ') }}</td>
+          <td data-l="Car">{{ item.car }}</td>
+          <td class="num" data-l="Date">{{ r0.date|d }}</td>
+          <td class="lead" data-l="What">{% if item.kind == 'service' %}{{ item.rows|map(attribute='description')|select|join(', ') or item.rows|map(attribute='category')|select|join(', ') or 'Visit' }}{% else %}{{ kind_word[item.kind] }}{% endif %}
+            {% if r0.odometer is not none %}<small> · {{ r0.odometer|num }} {{ du }}</small>{% endif %}</td>
+          <td class="r num" data-l="Cost">{% set costs = item.rows|map(attribute='cost')|reject('none')|list %}{{ (costs|sum)|money if costs else '' }}</td>
+          <td data-l="Action"><b>{{ {'add': 'Add', 'update': 'Update', 'skip': 'Skip'}[item.action] }}</b>{% if item.reason %}<br><small>{{ item.reason }}</small>{% endif %}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% if p.plan|length > 200 %}<p class="hint">Showing the first 200 of {{ p.plan|length }}.</p>{% endif %}
+    {% endif %}
+  </section>
+
+  <div class="savebar">
+    <button class="btn" name="action" value="recheck">Re-check</button>
+    <button class="btn primary" name="action" value="confirm" {% if p.missing or not (adds or updates) %}disabled{% endif %}>Import {{ adds|length + updates|length }}</button>
+    <a class="btn" href="{{ url_for('web.import_page') }}">Cancel</a>
+  </div>
+</form>
+{% endblock %}

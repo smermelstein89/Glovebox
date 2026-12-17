@@ -1,0 +1,43 @@
+[Unit]
+Description=Glovebox car maintenance tracker
+Documentation=file:///opt/glovebox/app/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=glovebox
+Group=glovebox
+EnvironmentFile=/etc/glovebox/glovebox.env
+WorkingDirectory=/opt/glovebox/app
+ExecStart=/opt/glovebox/venv/bin/python -m gunicorn --config /opt/glovebox/app/deploy/gunicorn.conf.py wsgi:app
+Restart=on-failure
+RestartSec=3
+UMask=0027
+
+# Sandboxing: the app can only write its own data folder.
+ProtectSystem=strict
+ReadWritePaths=/var/lib/glovebox
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+NoNewPrivileges=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+RestrictNamespaces=true
+LockPersonality=true
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+# To serve on port 80 (no :8038 in the URL), set PORT=80 in the .env and uncomment:
+#AmbientCapabilities=CAP_NET_BIND_SERVICE
+#CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+
+[Install]
+WantedBy=multi-user.target

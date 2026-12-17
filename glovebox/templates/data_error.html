@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Data file problem · Glovebox</title><link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}"></head>
+<body><main class="wrap">
+<h1>Glovebox can't read its data file</h1>
+<p class="lede">To keep your records safe, nothing will be written until this is fixed. Error: <code>{{ error }}</code></p>
+<div class="card stack">
+  <h2>Restore the newest good backup</h2>
+  <p>In the container's console (Proxmox → the glovebox CT → Console), run:</p>
+  <pre class="copy">glovebox backups
+sudo glovebox restore NAME-OF-BACKUP.db</pre>
+  {% if backups %}<p>Newest backups:</p><ul>{% for b in backups %}<li><code>{{ b }}</code></li>{% endfor %}</ul>
+  {% else %}<p>No backups were found. If the container has a Proxmox backup, restore that instead.</p>{% endif %}
+</div>
+<p class="muted">Glovebox v{{ version }}</p>
+</main></body></html>

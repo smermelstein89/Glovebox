@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Import preview{% endblock %}
+{% block body %}
+{% set adds = p.plan|selectattr('action', 'equalto', 'add')|list %}
+{% set updates = p.plan|selectattr('action', 'equalto', 'update')|list %}
+{% set skips = p.plan|selectattr('action', 'equalto', 'skip')|list %}
+<h1>Check the import</h1>
+<p class="lede">Glovebox export from version {{ p.from_version }}, made {{ p.exported_at[:10] }}:
+  {{ p.counts.cars }} cars, {{ p.counts.visits }} visits ({{ p.counts['items'] }} lines), {{ p.counts.fillups }} fill-ups,
+  {{ p.counts.readings }} mileage updates, {{ p.counts.reminders }} reminders, {{ p.counts.photos }} photos{% if job.photos %} (with files){% elif p.counts.photos %} (no photo files in a plain JSON export; use the zip to bring them){% endif %}.</p>
+<form class="f stack" method="post">{{ guard() }}
+  <section class="card stack">
+    <h2>Already in Glovebox?</h2>
+    <p class="hint">Records are matched by their ID, so re-importing the same export finds every duplicate.</p>
+    {% for val, label in (('skip', 'Skip duplicates'), ('update', 'Replace the existing record with the one from the file'), ('add', 'Add a copy anyway')) %}
+    <label class="check"><input type="radio" name="mode" value="{{ val }}" {% if job.mode == val %}checked{% endif %}> {{ label }}</label>
+    {% endfor %}
+  </section>
+  <section class="card">
+    <p><b>{{ adds|length }}</b> to add · <b>{{ updates|length }}</b> to update · <b>{{ skips|length }}</b> duplicates skipped</p>
+  </section>
+  <div class="savebar">
+    <button class="btn" name="action" value="recheck">Re-check</button>
+    <button class="btn primary" name="action" value="confirm" {% if not (adds or updates) %}disabled{% endif %}>Import {{ adds|length + updates|length }}</button>
+    <a class="btn" href="{{ url_for('web.import_page') }}">Cancel</a>
+  </div>
+</form>
+{% endblock %}

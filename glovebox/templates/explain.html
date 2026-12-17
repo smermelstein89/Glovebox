@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block body %}
+<p class="lede"><button type="button" class="link js-only" hidden data-back>‹ Back</button></p>
+<h1>{{ title }}</h1>
+<p class="formula"><b>How it's worked out:</b> {{ formula }}</p>
+{% if steps %}
+<div class="card"><dl class="steps">{% for k, val in steps %}<dt>{{ k }}</dt><dd>{{ val }}</dd>{% endfor %}</dl></div>
+{% else %}
+<div class="empty"><p>Not enough information yet. Log a few more entries with odometer readings and this fills in.</p></div>
+{% endif %}
+{% if records %}
+<div class="head"><h2>Entries behind this</h2></div>
+<ul class="list">
+  {% for r in records %}<li><a class="row" href="{{ r.url }}"><span class="main"><b>{{ r.label }}</b><small>{{ r.date|d }}</small></span></a></li>{% endfor %}
+</ul>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}More{% endblock %}
+{% block body %}
+<h1>More</h1>
+<ul class="list">
+  <li><a class="row" href="{{ url_for('web.cars') }}"><span class="main"><b>Your cars</b><small>{{ counts.cars }} car{{ 's' if counts.cars != 1 }} · add, edit, hide after selling, print history</small></span></a></li>
+  <li><a class="row" href="{{ url_for('web.reminders') }}"><span class="main"><b>Reminders</b><small>{{ counts.reminders }} set · what's due by distance or date</small></span></a></li>
+  <li><a class="row" href="{{ url_for('web.import_page') }}"><span class="main"><b>Import</b><small>Paste from a spreadsheet, or load a CSV or Glovebox export</small></span></a></li>
+  <li><a class="row" href="{{ url_for('web.settings') }}#export"><span class="main"><b>Export &amp; backups</b><small>JSON, CSV, a zip with photos, and automatic daily backups</small></span></a></li>
+  <li><a class="row" href="{{ url_for('web.settings') }}"><span class="main"><b>Settings</b><small>Units, currency, categories, default sort</small></span></a></li>
+  <li><a class="row" href="{{ url_for('web.help_page') }}"><span class="main"><b>Help</b><small>Getting started, what each number means, version history</small></span></a></li>
+</ul>
+<p class="muted">{{ counts.visits }} visits · {{ counts.fillups }} fill-ups · {{ counts.readings }} mileage updates · {{ counts.photos }} photos · Glovebox v{{ version }}</p>
+{% endblock %}

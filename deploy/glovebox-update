@@ -1,0 +1,191 @@
+#!/usr/bin/env bash
+# Update Glovebox from a release zip. Run as root inside the container:
+#   glovebox-update /root/glovebox-web-vX.Y.Z.zip            (any older version straight to this one)
+#   glovebox-update /root/glovebox-web-vX.Y.Z.zip --downgrade (go back; restores the matching data backup)
+#   add --yes to skip questions
+# Keeps your data, settings (.env) and backups. Backs up first; rolls back by itself if the new version
+# doesn't start.
+set -Eeuo pipefail
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$PATH"
+export LC_ALL=C.UTF-8 LANG=C.UTF-8
+
+APP=glovebox
+ROOT=/opt/$APP
+DATA=/var/lib/$APP
+ENV=/etc/$APP/$APP.env
+SELF=/usr/local/sbin/glovebox-update
+
+say() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
+warn() { printf '\033[33m%s\033[0m\n' "$*"; }
+die() { printf '\n\033[31mError: %s\033[0m\n' "$*" >&2; exit 1; }
+
+ZIP=""; DOWNGRADE=0; YES=0
+for a in "$@"; do
+  case "$a" in
+    --downgrade) DOWNGRADE=1 ;;
+    --yes|-y) YES=1 ;;
+    -h|--help) sed -n '2,8p' "$0"; exit 0 ;;
+    *) ZIP="$a" ;;
+  esac
+done
+[[ $EUID -eq 0 ]] || die "Run as root."
+[[ -n "$ZIP" && -f "$ZIP" ]] || die "Usage: glovebox-update /root/glovebox-web-vX.Y.Z.zip  (file not found: ${ZIP:-none given})"
+[[ -d $ROOT/app ]] || die "Glovebox isn't installed here. Use deploy/install.sh from the zip."
+
+confirm() {
+  [[ $YES -eq 1 ]] && return 0
+  read -r -p "$1 [y/N] " ans
+  [[ "$ans" =~ ^[Yy] ]]
+}
+
+WORK="$(mktemp -d /tmp/glovebox-update.XXXXXX)"
+cleanup() { rm -rf "$WORK"; }
+trap cleanup EXIT
+python3 -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' "$ZIP" "$WORK" \
+  || die "Couldn't unzip $ZIP"
+VFILE="$(find "$WORK" -path '*/glovebox/version.py' | head -1)"
+[[ -n "$VFILE" ]] || die "$ZIP doesn't look like a Glovebox release."
+SRC="$(dirname "$(dirname "$VFILE")")"
+
+# 1. Always use the newest update steps: replace this script first, then re-run it.
+if [[ -z "${GLOVEBOX_UPDATER_REEXEC:-}" ]] && ! cmp -s "$SRC/deploy/glovebox-update" "$(readlink -f "$0")"; then
+  install -m 755 "$SRC/deploy/glovebox-update" "$SELF"
+  echo "Updated glovebox-update itself; continuing with the new one."
+  cleanup
+  GLOVEBOX_UPDATER_REEXEC=1 exec "$SELF" "$@"
+fi
+
+ver() { sed -n "s/^$2 = \"\{0,1\}\([^\"]*\)\"\{0,1\}$/\1/p" "$1/glovebox/version.py"; }
+OLD="$(ver $ROOT/app __version__)";  NEW="$(ver "$SRC" __version__)"
+OLD_SCHEMA="$(ver $ROOT/app SCHEMA_VERSION)"; NEW_SCHEMA="$(ver "$SRC" SCHEMA_VERSION)"
+MIN_RAM="$(ver "$SRC" MIN_RAM_MB)"; MIN_DISK="$(ver "$SRC" MIN_FREE_DISK_MB)"
+CMP="$(python3 -c 'import sys; a, b = (tuple(int(x) for x in v.split(".")) for v in sys.argv[1:]); print((a > b) - (a < b))' "$NEW" "$OLD")"
+
+say "Glovebox v$OLD → v$NEW"
+if [[ "$CMP" == "-1" && $DOWNGRADE -eq 0 ]]; then
+  die "v$NEW is older than the installed v$OLD. To go back on purpose, add --downgrade."
+fi
+[[ "$CMP" == "0" ]] && warn "Same version: reinstalling v$NEW."
+
+# 2. Does the container meet this version's minimums?
+RAM="$(free -m | awk '/^Mem:/ {print $2}')"
+FREE="$(df -Pm / | awk 'NR==2 {print $4}')"
+if (( RAM < MIN_RAM )); then
+  warn "This version needs at least ${MIN_RAM} MB of RAM; the container has ${RAM} MB."
+  warn "On the Proxmox host run:  pct set <CTID> --memory ${MIN_RAM}"
+  confirm "Continue anyway?" || exit 1
+fi
+if (( FREE < MIN_DISK )); then
+  warn "Only ${FREE} MB of disk is free; this update needs ${MIN_DISK} MB."
+  warn "On the Proxmox host run:  pct resize <CTID> rootfs +2G"
+  confirm "Continue anyway?" || exit 1
+fi
+
+# 3. System packages this version needs (e.g. Tesseract for receipt scanning), before anything stops.
+if [[ -f "$SRC/deploy/apt-packages.txt" ]]; then
+  WANT="$(grep -v '^\s*#' "$SRC/deploy/apt-packages.txt" | tr '\n' ' ')"
+  MISSING=""
+  for p in $WANT; do dpkg -s "$p" >/dev/null 2>&1 || MISSING="$MISSING $p"; done
+  if [[ -n "$MISSING" ]]; then
+    say "Installing system packages:$MISSING"
+    if ! { DEBIAN_FRONTEND=noninteractive apt-get update -q >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get install -y -q $MISSING >/dev/null; }; then
+      warn "Couldn't install$MISSING (no internet?). Glovebox still updates; features that need them stay off"
+      warn "until you run:  apt install -y$MISSING"
+    fi
+  fi
+fi
+
+# 4. For a downgrade, find the data backup made when this older version was upgraded away from.
+RESTORE_NAME=""
+if [[ "$CMP" == "-1" ]]; then
+  RESTORE_NAME="$(ls -1t $DATA/backups/pre-update-from-v$NEW-to-*.db 2>/dev/null | head -1 | xargs -r basename)"
+  if [[ -z "$RESTORE_NAME" && "$NEW_SCHEMA" != "$OLD_SCHEMA" ]]; then
+    die "No backup from v$NEW was found, and its data format differs (schema $NEW_SCHEMA vs $OLD_SCHEMA). Can't downgrade safely."
+  fi
+  if [[ -n "$RESTORE_NAME" ]]; then
+    warn "Downgrading restores your data from $RESTORE_NAME. Anything logged since then is lost"
+    warn "(a backup of today's data is kept, so you can upgrade again and restore it)."
+  fi
+  confirm "Downgrade to v$NEW?" || exit 1
+fi
+
+say "Backing up data and the current app"
+/usr/local/bin/glovebox backup "pre-update-from-v$OLD-to-v$NEW" >/dev/null
+BACKUP_NAME="$(ls -1t $DATA/backups/pre-update-from-v$OLD-to-v$NEW-*.db | head -1 | xargs basename)"
+echo "  data backup: $BACKUP_NAME"
+install -d -o $APP -g $APP -m 750 $DATA/app-backups
+tar -czf "$DATA/app-backups/app-v$OLD-$(date +%Y%m%d-%H%M%S).tgz" -C $ROOT app
+ls -1t $DATA/app-backups/app-v*.tgz | tail -n +6 | xargs -r rm -f
+
+say "Installing v$NEW"
+systemctl stop $APP
+rm -rf $ROOT/app.prev $ROOT/venv.prev
+mv $ROOT/app $ROOT/app.prev
+mv $ROOT/venv $ROOT/venv.prev
+
+rollback() {
+  warn "Rolling back to v$OLD…"
+  systemctl stop $APP 2>/dev/null || true
+  rm -rf $ROOT/app.failed $ROOT/venv.failed
+  [[ -d $ROOT/app ]] && mv $ROOT/app $ROOT/app.failed
+  [[ -d $ROOT/venv ]] && mv $ROOT/venv $ROOT/venv.failed
+  mv $ROOT/app.prev $ROOT/app
+  mv $ROOT/venv.prev $ROOT/venv
+  echo "$OLD" > $ROOT/VERSION
+  install -m 755 $ROOT/app/deploy/glovebox-cli.sh /usr/local/bin/glovebox
+  install -m 644 $ROOT/app/deploy/$APP.service /etc/systemd/system/$APP.service
+  systemctl daemon-reload
+  /usr/local/bin/glovebox restore "$BACKUP_NAME" >/dev/null || warn "Couldn't restore $BACKUP_NAME automatically: run  glovebox restore $BACKUP_NAME"
+  systemctl start $APP
+  die "The update to v$NEW failed, so v$OLD and its data were put back. Nothing was lost. Details: journalctl -u $APP -n 50"
+}
+trap 'rollback' ERR
+
+cp -a "$SRC" $ROOT/app
+rm -rf $ROOT/app/.pytest_cache
+chown -R root:root $ROOT/app
+chmod -R u=rwX,go=rX $ROOT/app
+
+if cmp -s $ROOT/app/requirements.txt $ROOT/app.prev/requirements.txt; then
+  cp -a $ROOT/venv.prev $ROOT/venv     # same packages: no internet needed
+else
+  echo "  packages changed: downloading"
+  python3 -m venv $ROOT/venv
+  $ROOT/venv/bin/python -m pip install -q --upgrade pip
+  $ROOT/venv/bin/python -m pip install -q -r $ROOT/app/requirements.txt
+fi
+echo "$NEW" > $ROOT/VERSION
+install -m 755 $ROOT/app/deploy/glovebox-cli.sh /usr/local/bin/glovebox
+install -m 644 $ROOT/app/deploy/$APP.service /etc/systemd/system/$APP.service
+[[ -f /etc/profile.d/glovebox-path.sh ]] || printf '%s\n' 'case ":$PATH:" in *:/usr/local/bin:*) ;; *) PATH="/usr/local/sbin:/usr/local/bin:$PATH"; export PATH ;; esac' > /etc/profile.d/glovebox-path.sh
+systemctl daemon-reload
+
+say "Settings"
+/usr/local/bin/glovebox env-merge $ENV
+
+say "Data"
+if [[ -n "$RESTORE_NAME" ]]; then
+  /usr/local/bin/glovebox restore "$RESTORE_NAME"
+fi
+/usr/local/bin/glovebox migrate
+
+say "Starting"
+systemctl start $APP
+PORT="$(sed -n 's/^PORT=//p' $ENV)"
+ok=""
+for _ in $(seq 1 40); do
+  if curl -fsS "http://127.0.0.1:${PORT:-8038}/healthz" 2>/dev/null | grep -q "\"version\":\"$NEW\""; then ok=1; break; fi
+  sleep 1
+done
+[[ -n "$ok" ]] || false   # triggers the rollback
+trap - ERR
+
+IP="$( { hostname -I 2>/dev/null || true; } | awk '{print $1}')"
+WORD="Updated"; [[ "$CMP" == "-1" ]] && WORD="Downgraded"
+say "$WORD: Glovebox v$OLD → v$NEW"
+echo "  $(curl -fsS "http://127.0.0.1:${PORT:-8038}/healthz")"
+echo "  Data backup from before the update: $BACKUP_NAME"
+echo "  Memory: $(free -m | awk '/^Mem:/ {print $3 " MB used of " $2 " MB"}') · Disk: $(df -h / | awk 'NR==2 {print $3 " used of " $2}')"
+echo "  Proxmox Notes line:  Glovebox v$NEW · http://$IP:${PORT:-8038} · updated $(date +%F)"
+echo "  On the Proxmox host:  pct set <CTID> --tags glovebox,v$NEW"
+echo "  The app shows what's new the next time you open it."

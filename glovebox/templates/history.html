@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% from "_m.html" import entry_link with context %}
+{% block title %}History{% endblock %}
+{% block body %}
+<div class="head"><h1>History</h1><a class="btn primary small" href="{{ url_for('web.log') }}">+ Log</a></div>
+<form class="filters" method="get" role="search">
+  <div class="q"><label class="sr" for="q">Search</label>
+    <input type="search" id="q" name="q" value="{{ a.get('q', '') }}" placeholder="Search work, shops, notes"></div>
+  <div><label class="sr" for="car">Car</label><select id="car" name="car" data-autosubmit>
+    <option value="">All cars</option>{% for c in G.cars_all %}<option value="{{ c.id }}" {% if a.get('car') == c.id %}selected{% endif %}>{{ car_label(c) }}</option>{% endfor %}</select></div>
+  <div><label class="sr" for="kind">Type</label><select id="kind" name="kind" data-autosubmit>
+    <option value="">Everything</option>{% for k, w in kind_word.items() %}<option value="{{ k }}" {% if a.get('kind') == k %}selected{% endif %}>{{ w }}</option>{% endfor %}</select></div>
+  <div><label class="sr" for="year">Year</label><select id="year" name="year" data-autosubmit>
+    <option value="">All years</option>{% for y in years %}<option value="{{ y }}" {% if a.get('year') == y|string %}selected{% endif %}>{{ y }}</option>{% endfor %}</select></div>
+  {% if cats %}<div class="q"><label class="sr" for="cat">Category</label><select id="cat" name="cat" data-autosubmit>
+    <option value="">All categories</option>{% for c in cats %}<option value="{{ c.id }}" {% if a.get('cat') == c.id %}selected{% endif %}>{{ c.name }}</option>{% endfor %}</select></div>{% endif %}
+  <input type="hidden" name="sort" value="{{ sort_key }}-{{ sort_dir }}">
+  <button class="btn">Filter</button>
+</form>
+
+<form class="sortbar" method="get">
+  {% for k, val in a.items() if k not in ('sort', 'page') %}<input type="hidden" name="{{ k }}" value="{{ val }}">{% endfor %}
+  <label class="sr" for="sort">Sort by</label>
+  <select id="sort" name="sort" data-autosubmit>
+    {% for k, label in sorts.items() %}{% for d, dl in (('desc', 'newest/highest first'), ('asc', 'oldest/lowest first')) %}
+      <option value="{{ k }}-{{ d }}" {% if sort_key == k and sort_dir == d %}selected{% endif %}>{{ label }}, {{ dl }}</option>{% endfor %}{% endfor %}
+  </select>
+  <button class="btn">Sort</button>
+</form>
+
+<p class="muted">{{ count }} {{ 'entry' if count == 1 else 'entries' }}{% if total %} · <span class="num">{{ total|money }}</span>{% endif %}
+  {% if a.get('q') or a.get('car') or a.get('kind') or a.get('year') or a.get('cat') %} · <a href="{{ url_for('web.history') }}">Clear filters</a>{% endif %}</p>
+
+{% if rows %}
+<table class="tbl">
+  <thead><tr>
+    {% for k, label in sorts.items() %}
+    {% set active = sort_key == k %}
+    {% set nextdir = 'asc' if active and sort_dir == 'desc' else 'desc' %}
+    <th class="{{ 'r' if k in ('odometer', 'cost') else '' }}" {% if active %}aria-sort="{{ 'descending' if sort_dir == 'desc' else 'ascending' }}"{% endif %}>
+      <a href="{{ url_with(sort=k ~ '-' ~ nextdir, page=None) }}" {% if active %}aria-sort="1"{% endif %}>{{ label }}{% if active %}<span aria-hidden="true">{{ '↓' if sort_dir == 'desc' else '↑' }}</span>{% endif %}</a></th>
+    {% endfor %}
+  </tr></thead>
+  <tbody>
+  {% for e in rows %}
+    <tr>
+      <td data-l="Date" class="num">{{ e.date|d }}</td>
+      <td data-l="Car">{{ car_label(G.car_by_id[e.car_id]) }}</td>
+      <td class="lead" data-l="Work"><a class="what" href="{{ entry_link(e) }}">{{ e.title }}</a>
+        {% if e.photos %}<small> · {{ e.photos }} photo{{ 's' if e.photos > 1 }}</small>{% endif %}
+        {% if e.get('economy') %}<small> · {{ e.economy|num }} {{ logic.economy_unit(du, vu) }}</small>{% endif %}</td>
+      <td class="r num" data-l="Odometer">{{ e.odometer|num if e.odometer is not none else '' }}</td>
+      <td data-l="Shop">{{ e.shop }}</td>
+      <td class="r num" data-l="Cost">{{ e.amount|money if e.amount is not none else '' }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% if pages > 1 %}
+<nav class="pager" aria-label="Pages">
+  {% if page > 1 %}<a class="btn" href="{{ url_with(page=page - 1) }}">‹ Newer</a>{% else %}<span></span>{% endif %}
+  <span class="muted">Page {{ page }} of {{ pages }}</span>
+  {% if page < pages %}<a class="btn" href="{{ url_with(page=page + 1) }}">Older ›</a>{% else %}<span></span>{% endif %}
+</nav>
+{% endif %}
+{% else %}
+<div class="empty">
+  {% if a.get('q') or a.get('car') or a.get('kind') or a.get('year') or a.get('cat') %}<p>Nothing matches. Try fewer words or clear the filters.</p>
+  {% else %}<p>Nothing logged yet. Every repair, fill-up and mileage update you log shows up here.</p>
+    <a class="btn primary" href="{{ url_for('web.log') }}">Log the first one</a> <a class="btn" href="{{ url_for('web.import_page') }}">Import old records</a>{% endif %}
+</div>
+{% endif %}
+{% endblock %}

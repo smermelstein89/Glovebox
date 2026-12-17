@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}Service history: {{ car_label(car) }}{% endblock %}
+{% block body %}
+<div class="btnrow noprint">
+  <button type="button" class="btn primary js-only" hidden data-print>Print or save as PDF</button>
+  <a class="btn" href="{{ url_for('web.car_report', cid=car.id, costs='0' if show_costs else '1') }}">{{ 'Hide costs' if show_costs else 'Show costs' }}</a>
+  <a class="btn" href="{{ url_for('web.car_edit', cid=car.id) }}">Back</a>
+</div>
+<p class="noprint hint">On iPhone: Share → Print, then pinch out on the preview to save a PDF.</p>
+<h1>Service history</h1>
+<p class="lede">{{ [car.year, car.make, car.model, car.trim]|select|join(' ') or car_label(car) }}</p>
+<dl class="dl card">
+  {% if car.vin %}<dt>VIN</dt><dd>{{ car.vin }}</dd>{% endif %}
+  {% if car.plate %}<dt>Plate</dt><dd>{{ car.plate }}</dd>{% endif %}
+  <dt>Odometer</dt><dd class="num">{{ (odo.odometer|num ~ ' ' ~ du ~ ' on ' ~ (odo.date|d)) if odo else '—' }}</dd>
+  <dt>Records</dt><dd>{{ visits|length }} service visits{% if fills %}, {{ fills }} fill-ups{% endif %}{% if visits %}, {{ visits[0].date|d }} to {{ visits[-1].date|d }}{% endif %}</dd>
+  {% if show_costs %}<dt>Total spent</dt><dd class="num">{{ total|money }}</dd>{% endif %}
+  {% if avg %}<dt>Average economy</dt><dd>{{ avg.value|num }} {{ logic.economy_unit(du, vu) }}</dd>{% endif %}
+</dl>
+<table class="tbl">
+  <thead><tr><th>Date</th><th class="r">Odometer</th><th>Work</th><th>Shop</th>{% if show_costs %}<th class="r">Cost</th>{% endif %}</tr></thead>
+  <tbody>
+  {% for v in visits %}
+    <tr><td class="num" data-l="Date">{{ v.date|d }}</td>
+      <td class="r num" data-l="Odometer">{{ v.odometer|num if v.odometer is not none else '' }}</td>
+      <td class="lead" data-l="Work">{% for i in v['items'] %}{{ i.description or G.cats.get(i.category_id, '') }}{{ '; ' if not loop.last }}{% endfor %}</td>
+      <td data-l="Shop">{{ v.shop or '' }}</td>
+      {% if show_costs %}<td class="r num" data-l="Cost">{{ v.amount|money if v.amount is not none else '' }}</td>{% endif %}</tr>
+  {% else %}
+    <tr><td colspan="5">No service records yet.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+<p class="hint">Printed from Glovebox on {{ today|d }}.</p>
+{% endblock %}

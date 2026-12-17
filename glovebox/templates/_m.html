@@ -1,0 +1,66 @@
+{% macro checkmark(name, v, errors) -%}
+{%- if name in v.get('check', ()) and not errors.get(name) %}<span class="chk">▲ Check this: read from the receipt</span>{% endif -%}
+{%- endmacro %}
+
+{% macro field(name, label, v, errors, type='text', hint='', attrs='', placeholder='', id=None) -%}
+<div class="field{% if errors.get(name) %} bad{% endif %}{% if name in v.get('check', ()) %} check{% endif %}">
+  <label for="{{ id or name }}">{{ label }}</label>
+  <input type="{{ type }}" id="{{ id or name }}" name="{{ name }}" value="{{ v.get(name, '') }}" placeholder="{{ placeholder }}"
+         {% if hint or errors.get(name) %}aria-describedby="{{ id or name }}-h"{% endif %} {{ attrs|safe }}>
+  {% if errors.get(name) %}<span class="err" id="{{ id or name }}-h">{{ errors[name] }}</span>
+  {% elif hint %}<span class="hint" id="{{ id or name }}-h">{{ hint }}</span>{% endif %}
+  {{ checkmark(name, v, errors) }}
+</div>
+{%- endmacro %}
+
+{% macro num_field(name, label, v, errors, hint='', placeholder='', decimals=True) -%}
+{{ field(name, label, v, errors, 'text', hint, 'inputmode="decimal" autocomplete="off"' if decimals else 'inputmode="numeric" autocomplete="off"', placeholder) }}
+{%- endmacro %}
+
+{% macro date_field(name, label, v, errors, hint='') -%}
+<div class="field{% if errors.get(name) %} bad{% endif %}{% if name in v.get('check', ()) %} check{% endif %}">
+  <label for="{{ name }}">{{ label }}</label>
+  <input type="date" id="{{ name }}" name="{{ name }}" value="{{ v.get(name, '') }}" max="{{ today|iso }}">
+  <div class="datebtns js-only" hidden>
+    <button type="button" class="chip" data-date="0" data-for="{{ name }}">Today</button>
+    <button type="button" class="chip" data-date="1" data-for="{{ name }}">Yesterday</button>
+  </div>
+  {% if errors.get(name) %}<span class="err">{{ errors[name] }}</span>{% elif hint %}<span class="hint">{{ hint }}</span>{% endif %}
+  {{ checkmark(name, v, errors) }}
+</div>
+{%- endmacro %}
+
+{% macro select_field(name, label, options, value, errors, hint='', blank=None) -%}
+<div class="field{% if errors.get(name) %} bad{% endif %}">
+  <label for="{{ name }}">{{ label }}</label>
+  <select id="{{ name }}" name="{{ name }}">
+    {% if blank is not none %}<option value="">{{ blank }}</option>{% endif %}
+    {% for val, text in options %}<option value="{{ val }}" {% if val|string == value|string %}selected{% endif %}>{{ text }}</option>{% endfor %}
+  </select>
+  {% if errors.get(name) %}<span class="err">{{ errors[name] }}</span>{% elif hint %}<span class="hint">{{ hint }}</span>{% endif %}
+</div>
+{%- endmacro %}
+
+{% macro textarea(name, label, v, errors, placeholder='') -%}
+<div class="field">
+  <label for="{{ name }}">{{ label }}</label>
+  <textarea id="{{ name }}" name="{{ name }}" placeholder="{{ placeholder }}">{{ v.get(name, '') }}</textarea>
+</div>
+{%- endmacro %}
+
+{% macro badge(status) -%}
+<span class="badge {{ status }}"><i aria-hidden="true">{{ status_symbol[status] }}</i>{{ status_word[status] }}</span>
+{%- endmacro %}
+
+{% macro when(d) -%}
+<span class="when"><b>{{ d.day }}</b><small>{{ d.strftime('%b') }} {{ d.strftime('%y') }}</small></span>
+{%- endmacro %}
+
+{% macro entry_link(e) -%}
+{%- if e.kind == 'service' %}{{ url_for('web.visit', vid=e.id) }}{% elif e.kind == 'fuel' %}{{ url_for('web.fuel_edit', rid=e.id) }}{% else %}{{ url_for('web.mileage_edit', rid=e.id) }}{% endif -%}
+{%- endmacro %}
+
+{% macro delete_form(action, what) -%}
+<form method="post" action="{{ action }}" data-confirm="Delete {{ what }}? You can undo right after.">{{ guard() }}
+  <button class="btn danger">Delete</button></form>
+{%- endmacro %}

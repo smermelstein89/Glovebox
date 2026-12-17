@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% from "_m.html" import field, num_field with context %}
+{% block title %}Welcome{% endblock %}
+{% block body %}
+<div class="hero">
+  {% include "_gauge.svg" %}
+  <div>
+    <h1>Welcome to Glovebox</h1>
+    <p>Keep every repair, oil change, fill-up and mileage reading for your cars in one place, and see what's due next.</p>
+  </div>
+  <form class="card f" method="post" novalidate>{{ guard() }}
+    <h2>Add your first car</h2>
+    <p class="hint">Only a name is needed. You can add the rest later.</p>
+    {{ field('nickname', 'Name', v, errors, placeholder='e.g. CR-V or Dad’s truck', attrs='autocomplete="off" autofocus') }}
+    {{ num_field('odometer', 'Current odometer (' ~ du ~ ')', v, errors, hint='Read it off the dash if you can. Decimals are fine.', placeholder='e.g. 42950') }}
+    <div class="three">
+      {{ num_field('year', 'Year', v, errors, placeholder='2019', decimals=False) }}
+      {{ field('make', 'Make', v, errors, placeholder='Honda') }}
+      {{ field('model', 'Model', v, errors, placeholder='CR-V') }}
+    </div>
+    <label class="check"><input type="checkbox" name="starter" value="1" {% if v.get('starter') %}checked{% endif %}>
+      Add starter reminders ({{ starters|map(attribute=0)|join(', ')|lower }})</label>
+    <div class="btnrow">
+      <button class="btn primary" name="action" value="add">Add car</button>
+      <button class="btn" name="action" value="sample" formnovalidate>Try with sample data</button>
+      <button class="btn" name="action" value="skip" formnovalidate>Skip for now</button>
+    </div>
+  </form>
+</div>
+{% endblock %}

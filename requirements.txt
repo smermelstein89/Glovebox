@@ -1,0 +1,7 @@
+# Web framework and its server
+Flask>=2.2,<4
+gunicorn>=21,<24
+# Reads /etc/glovebox/glovebox.env (and .env in development)
+python-dotenv>=1.0,<2
+# Resizes receipt photos, turns them upright and strips GPS data (D4 in LOG.md)
+Pillow>=10,<13

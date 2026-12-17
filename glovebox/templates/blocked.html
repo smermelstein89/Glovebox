@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% set hide_nav = true %}
+{% block title %}Not available from this network{% endblock %}
+{% block body %}
+<h1>Not available from this network</h1>
+<p class="lede">Glovebox only answers devices on the networks you allowed. This device's address is <b>{{ ip }}</b>, which isn't one of them.</p>
+<div class="card stack">
+  <h2>To allow it</h2>
+  <p>In the Glovebox container's console, run:</p>
+  <pre class="copy">sed -i 's|^ALLOWED_NETWORKS=.*|&amp;,{{ suggest }}|' /etc/glovebox/glovebox.env
+systemctl restart glovebox</pre>
+  <p class="hint">Then reload this page. Allowed now: {{ nets }}.{% if suggest == '100.64.0.0/10' %} That address is Tailscale's, so this allows your Tailscale devices.{% endif %}</p>
+</div>
+{% endblock %}

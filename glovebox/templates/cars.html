@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}Your cars{% endblock %}
+{% block body %}
+<div class="head"><h1>Your cars</h1><a class="btn primary small" href="{{ url_for('web.car_new') }}">Add a car</a></div>
+{% if rows %}
+<ul class="list">
+  {% for r in rows %}
+  <li><a class="row" href="{{ url_for('web.car_edit', cid=r.car.id) }}">
+    <span class="main"><b>{{ car_label(r.car) }}{% if r.car.archived %} <span class="kind">Hidden</span>{% endif %}{% if r.car.is_sample %} <span class="kind">Sample</span>{% endif %}</b>
+      <small>{{ [r.car.year, r.car.make, r.car.model, r.car.trim]|select|join(' ') or 'No details yet' }}{% if r.car.vin %} · VIN {{ r.car.vin }}{% endif %}</small></span>
+    <span class="side"><span class="num">{{ r.odo.odometer|num if r.odo else '—' }} {{ du }}</span><small>{{ r.visits }} visits · {{ r.spend|money(False) }}</small></span></a></li>
+  {% endfor %}
+</ul>
+<p class="lede">Tap a car to edit it, hide it after you sell it, or print its service history for a buyer.</p>
+{% else %}
+<div class="empty"><p>No cars yet.</p><a class="btn primary" href="{{ url_for('web.car_new') }}">Add a car</a></div>
+{% endif %}
+{% endblock %}

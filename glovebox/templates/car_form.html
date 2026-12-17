@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% from "_m.html" import field, num_field, date_field, textarea, delete_form with context %}
+{% block title %}{{ 'Add a car' if new else 'Edit ' ~ car_label(car) }}{% endblock %}
+{% block body %}
+<h1>{{ 'Add a car' if new else 'Edit ' ~ car_label(car) }}</h1>
+<form class="f" method="post" novalidate data-dirty>{{ guard() }}
+  {{ field('nickname', 'Name', v, errors, placeholder='e.g. CR-V or Dad’s truck', attrs='autocomplete="off"') }}
+  {% if new %}{{ num_field('odometer', 'Current odometer (' ~ du ~ ')', v, errors, placeholder='e.g. 42950') }}{% endif %}
+  <div class="three">
+    {{ num_field('year', 'Year', v, errors, placeholder='2019', decimals=False) }}
+    {{ field('make', 'Make', v, errors, placeholder='Honda') }}
+    {{ field('model', 'Model', v, errors, placeholder='CR-V') }}
+  </div>
+  <details class="more" {% if errors.get('vin') or errors.get('purchase_date') or errors.get('purchase_odometer') %}open{% endif %}>
+    <summary>More details</summary>
+    <div class="two">
+      {{ field('trim', 'Trim', v, errors, placeholder='EX') }}
+      {{ field('plate', 'Plate', v, errors, attrs='autocapitalize="characters"') }}
+    </div>
+    {{ field('vin', 'VIN', v, errors, hint='17 characters, on the windshield or driver door frame.', attrs='autocapitalize="characters" maxlength="17" autocomplete="off"') }}
+    <div class="two">
+      {{ date_field('purchase_date', 'Bought on', v, errors) }}
+      {{ num_field('purchase_odometer', 'Odometer when bought', v, errors) }}
+    </div>
+    {{ textarea('notes', 'Notes', v, errors, placeholder='Tire size, oil type, paint code…') }}
+    {% if not new %}<label class="check"><input type="checkbox" name="archived" value="1" {% if v.get('archived') %}checked{% endif %}> Sold or stored: hide it from Home and Log</label>{% endif %}
+  </details>
+  {% if new %}<label class="check"><input type="checkbox" name="starter" value="1" {% if v.get('starter') %}checked{% endif %}> Add starter maintenance reminders</label>{% endif %}
+  <div class="savebar"><button class="btn primary">{{ 'Add car' if new else 'Save' }}</button><a class="btn" href="{{ url_for('web.cars') }}">Cancel</a></div>
+</form>
+{% if not new %}
+<div class="btnrow noprint">
+  <a class="btn" href="{{ url_for('web.car_report', cid=car.id) }}">Printable service history</a>
+  {{ delete_form(url_for('web.car_delete', cid=car.id), car_label(car) ~ ' and everything logged for it') }}
+</div>
+{% endif %}
+{% endblock %}

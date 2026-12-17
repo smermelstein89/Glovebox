@@ -1,0 +1,32 @@
+VALLEY AUTO CARE
+
+1234 Main St, Springfield NJ 07081
+(973) 555-0142   valleyautocare.example
+
+INVOICE #48213                  Date: 11/20/2026
+
+Customer: S. Mermelstein
+Vehicle: 2019 Honda CR-V EX
+VIN: 2HKRW2H81KH612340
+
+Mileage In: 42,950          Mileage Out: 42,951
+
+DESCRIPTION                   QTY PRICE  AMOUNT
+Synthetic oil change OW-20      1 69.95 69.95
+Oil filter                      1    8.50    8.50
+Tire rotation                   42 25.60   25.00
+Cabin air filter                1 42.00   42.00
+Labor                                      30.00
+Shop supplies                              4.95
+Subtotal        180.40
+Sales Tax 6.625% 11.95
+TOTAL           192.35
+
+A fk KAKA AAA L2 34                    192.35
+
+VIS
+
+you for your business!
+
+Thank
+

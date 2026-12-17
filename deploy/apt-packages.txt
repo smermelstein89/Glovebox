@@ -1,0 +1,11 @@
+# Debian packages Glovebox needs. install.sh and glovebox-update install any that are missing.
+python3
+python3-venv
+curl
+ca-certificates
+tzdata
+iproute2
+# Receipt scanning (v1.1.0+): reads photos and PDFs offline
+tesseract-ocr
+tesseract-ocr-eng
+poppler-utils

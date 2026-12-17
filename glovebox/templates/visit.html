@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% from "_m.html" import delete_form with context %}
+{% block title %}Visit {{ visit.date|d }}{% endblock %}
+{% block body %}
+<p class="lede"><a href="{{ url_for('web.history') }}">History</a> › {{ car_label(car) }}</p>
+<h1>{{ visit.shop or 'Shop visit' }}, {{ visit.date|d }}</h1>
+<div class="card stack">
+  <dl class="dl">
+    <dt>Car</dt><dd>{{ car_label(car) }}</dd>
+    <dt>Date</dt><dd>{{ visit.date|d }} ({{ visit.date|rel }})</dd>
+    <dt>Odometer</dt><dd class="num">{{ (visit.odometer|num ~ ' ' ~ du) if visit.odometer is not none else 'not recorded' }}</dd>
+    {% if visit.shop %}<dt>Shop</dt><dd>{{ visit.shop }}</dd>{% endif %}
+  </dl>
+  <table class="tbl">
+    <thead><tr><th>Work</th><th>Category</th><th class="r">Cost</th></tr></thead>
+    <tbody>
+    {% for i in visit['items'] %}
+      <tr><td class="lead" data-l="Work">{{ i.description or G.cats.get(i.category_id, '—') }}
+            {% if i.reminder_id and i.reminder_id in rems %}<br><small>Resets “{{ rems[i.reminder_id].name }}”</small>{% endif %}</td>
+          <td data-l="Category">{{ G.cats.get(i.category_id, '') }}</td>
+          <td class="r num" data-l="Cost">{{ i.cost|money if i.cost is not none else '' }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <p><b>Total: <span class="num">{{ visit.amount|money if visit.amount is not none else '—' }}</span></b>
+    <small>{{ '(added up from the lines)' if visit.computed_total and visit.amount is not none else '(receipt total)' if visit.amount is not none else '' }}</small></p>
+  {% if visit.notes %}<p>{{ visit.notes }}</p>{% endif %}
+  {% if visit.photos %}
+  <div class="photos">
+    {% for p in visit.photos %}
+    <a class="ph" href="{{ url_for('web.photo', pid=p.id) }}" target="_blank" rel="noopener">
+      {% if p.thumb %}<img src="{{ url_for('web.photo', pid=p.id, size='thumb') }}" alt="Receipt photo {{ loop.index }}">{% else %}<span class="pdf">PDF</span>{% endif %}
+      <span>{{ p.original_name|truncate(18, True) }}</span></a>
+    {% endfor %}
+  </div>
+  {% endif %}
+</div>
+<div class="btnrow">
+  <a class="btn primary" href="{{ url_for('web.visit_edit', vid=visit.id) }}">Edit</a>
+  <a class="btn" href="{{ url_for('web.log', copy=visit.id) }}">Log again</a>
+  {{ delete_form(url_for('web.visit_delete', vid=visit.id), 'this visit') }}
+</div>
+{% endblock %}

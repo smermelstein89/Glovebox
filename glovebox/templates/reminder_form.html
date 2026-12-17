@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% from "_m.html" import field, num_field, date_field, select_field, textarea, delete_form, badge with context %}
+{% block title %}{{ 'Edit reminder' if existing else 'Add reminder' }}{% endblock %}
+{% block body %}
+<h1>{{ existing.name if existing else 'Add reminder' }}</h1>
+{% if due %}<p>{{ badge(due.status) }} <a href="{{ url_for('web.explain', what='reminder', id=existing.id) }}">{{ logic.due_summary(due, du) }}</a></p>{% endif %}
+<form class="f" method="post" novalidate data-dirty>{{ guard() }}
+  <div class="field{% if errors.get('car_id') %} bad{% endif %}"><label for="car_id">Car</label>
+    <select id="car_id" name="car_id">{% for c in G.cars %}<option value="{{ c.id }}" {% if c.id == v.get('car_id') %}selected{% endif %}>{{ car_label(c) }}</option>{% endfor %}</select>
+    {% if errors.get('car_id') %}<span class="err">{{ errors.car_id }}</span>{% endif %}</div>
+  {{ field('name', 'What', v, errors, placeholder='e.g. Oil change', attrs='autocomplete="off"') }}
+  <div class="field"><label for="category_id">Category</label>
+    <select id="category_id" name="category_id"><option value="">None</option>
+      {% for c in categories %}<option value="{{ c.id }}" {% if c.id == v.get('category_id') %}selected{% endif %}>{{ c.name }}</option>{% endfor %}</select>
+    <span class="hint">Work you log in this category resets the reminder automatically.</span></div>
+  <div class="two">
+    {{ num_field('every_distance', 'Every (' ~ du ~ ')', v, errors, placeholder='e.g. 5000') }}
+    {{ num_field('every_months', 'Every (months)', v, errors, placeholder='e.g. 6', decimals=False) }}
+  </div>
+  <p class="hint">Fill in one or both. With both, whichever comes first counts. Check your owner's manual for the right intervals.</p>
+  <fieldset class="field"><legend class="lab-top">Last done <span class="muted">optional</span></legend>
+    <p class="hint">Only needed if it isn't in your history yet. The latest matching work you log always takes over.</p>
+    <div class="two">
+      {{ date_field('start_date', 'Date', v, errors) }}
+      {{ num_field('start_odometer', 'Odometer (' ~ du ~ ')', v, errors) }}
+    </div>
+  </fieldset>
+  {{ textarea('notes', 'Notes', v, errors, placeholder='e.g. 0W-20 full synthetic, 4.4 quarts') }}
+  <div class="savebar"><button class="btn primary">Save</button><a class="btn" href="{{ url_for('web.reminders') }}">Cancel</a></div>
+</form>
+{% if existing %}<div class="btnrow">{{ delete_form(url_for('web.reminder_delete', rid=existing.id), 'this reminder') }}</div>{% endif %}
+{% endblock %}

@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block title %}Help{% endblock %}
+{% block body %}
+<h1>Help</h1>
+<p class="lede">Glovebox v{{ version }} (data schema {{ schema }}). Open it at <b>http://{{ host }}</b> at home, or from anywhere with Tailscale on.</p>
+
+<section class="card stack">
+  <h2>Start in 3 steps</h2>
+  <ol>
+    <li><b>Add your cars</b> with today's odometer reading. Tick “starter reminders” to get the usual maintenance schedule, then edit it to match the owner's manual.</li>
+    <li><b>Log the last thing done to each car</b>: tap <b>+ Log</b>, pick a quick-pick chip or type what was done, add the cost and a photo of the receipt, then Save. Older receipts can come later, or all at once from Import.</li>
+    <li><b>Update the mileage now and then</b> from Home. Glovebox works out your pace from these readings and uses it to say when things will be due.</li>
+  </ol>
+  <p class="hint">On iPhone, add it to your Home Screen: Safari → Share → Add to Home Screen. It then opens full-screen like an app.</p>
+</section>
+
+<section class="card stack">
+  <h2>What each page does</h2>
+  <dl class="dl">
+    <dt>Home</dt><dd>What's overdue or due soon, each car's odometer, this year's spending and your latest entries.</dd>
+    <dt>History</dt><dd>Everything you've logged. Search, filter by car, type, year or category, and sort by any column.</dd>
+    <dt>+ Log</dt><dd>Record work (one shop visit, any number of lines), a fill-up, or just a mileage reading.</dd>
+    <dt>Reports</dt><dd>Spending by year, category and car, cost per {{ du }}, and fuel economy.</dd>
+    <dt>More</dt><dd>Cars, reminders, import, export and backups, settings, and this page.</dd>
+  </dl>
+</section>
+
+<section class="card stack" id="glossary">
+  <h2>Every number, explained</h2>
+  <p class="hint">Tap any number in the app to see this worked out with your own entries.</p>
+  <dl class="dl">
+    <dt>Odometer now</dt><dd>Your latest reading plus pace × days since it. It never goes below the highest reading you've entered. Readings come from mileage updates, logged work, fill-ups and the purchase odometer.</dd>
+    <dt>Pace</dt><dd>(Newest reading − oldest reading within the past year) ÷ days between them. Needs at least 14 days of readings. Shown per month as pace × 30.44.</dd>
+    <dt>Due at / due by</dt><dd>Last done odometer + “every” distance, and last done date + “every” months. Whichever comes first counts. “Last done” is the latest logged work that resets the reminder, or the starting point you typed if that's newer.</dd>
+    <dt>Overdue / due soon</dt><dd>Overdue once either limit has passed. Due soon within 30 days, or within 10% of the distance interval (at least 300 {{ du }}).</dd>
+    <dt>Estimated date</dt><dd>Today + distance left ÷ pace a day.</dd>
+    <dt>Visit total</dt><dd>The receipt total if you typed one, otherwise the line costs added up.</dd>
+    <dt>Spending</dt><dd>The sum of visit totals (or fill-up costs) dated in the period.</dd>
+    <dt>Cost per {{ du }}</dt><dd>Spending in the period ÷ distance driven in the period (highest reading by the end − highest reading before the start, for each car).</dd>
+    <dt>Economy</dt><dd>Per tank: distance on this tank ÷ fuel. Without a trip reading: (odometer − previous full fill-up's odometer) ÷ all fuel added since. Average: total distance ÷ total fuel. Shown as {{ logic.economy_unit(du, vu) }}.</dd>
+  </dl>
+  <p class="hint">Starter reminders: {% for s in starters %}{{ s[0] }} ({{ [ (s[2]|string ~ ' ' ~ du) if s[2] else '', (s[3]|string ~ ' months') if s[3] else '' ]|select|join(' / ') }}){{ ', ' if not loop.last else '.' }}{% endfor %} Typical intervals only; your owner's manual wins.</p>
+</section>
+
+<section class="card stack">
+  <h2>Mistakes and safety</h2>
+  <p>Every save and delete shows an <b>Undo</b> button. Deleted things are kept for 30 days before they're gone for good. Glovebox backs up its data file every day you make a change, and before imports, restores and updates (Settings → Backups).</p>
+</section>
+
+<section class="card stack" id="versions">
+  <h2>Version history</h2>
+  {% for c in changes %}
+  <h3>v{{ c.version }}{% if c.date %} · {{ c.date }}{% endif %}</h3>
+  <ul>{% for n in c.notes %}<li>{{ n }}</li>{% endfor %}</ul>
+  {% else %}<p>No history found.</p>{% endfor %}
+</section>
+{% endblock %}

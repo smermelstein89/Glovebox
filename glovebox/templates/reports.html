@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block title %}Reports{% endblock %}
+{% block body %}
+<div class="head"><h1>Reports</h1></div>
+<form class="filters" method="get">
+  <div><label class="sr" for="car">Car</label><select id="car" name="car" data-autosubmit>
+    <option value="">All cars</option>{% for c in G.cars_all %}<option value="{{ c.id }}" {% if car_id == c.id %}selected{% endif %}>{{ car_label(c) }}</option>{% endfor %}</select></div>
+  <div><label class="sr" for="year">Year</label><select id="year" name="year" data-autosubmit>
+    <option value="">All years</option>{% for y in years %}<option value="{{ y }}" {% if year == y %}selected{% endif %}>{{ y }}</option>{% endfor %}</select></div>
+  <button class="btn">Show</button>
+</form>
+
+{% set yr = year or today.year %}
+<div class="tiles">
+  <a class="tile" href="{{ url_for('web.explain', what='spend', period='year', year=yr, car=car_id) }}"><small>Repairs &amp; maintenance, {{ yr }}</small><b>{{ t.year|money(False) }}</b><span class="why">Show entries</span></a>
+  <a class="tile" href="{{ url_for('web.explain', what='spend', period='last12', car=car_id) }}"><small>…last 12 months</small><b>{{ t.last12|money(False) }}</b><span class="why">Show entries</span></a>
+  <a class="tile" href="{{ url_for('web.explain', what='spend', period='all', car=car_id) }}"><small>…all time</small><b>{{ t.all|money(False) }}</b><span class="why">Show entries</span></a>
+  <a class="tile" href="{{ url_for('web.explain', what='fuel', period='year', year=yr, car=car_id) }}"><small>Fuel, {{ yr }}</small><b>{{ t.fuel_year|money(False) }}</b><span class="why">Show fill-ups</span></a>
+  <a class="tile" href="{{ url_for('web.explain', what='cpm', period='last12', car=car_id) }}"><small>Upkeep per {{ du }}, 12 months</small><b>{{ cpm|money if cpm is not none else '—' }}</b><span class="why">How it's worked out</span></a>
+  <a class="tile" href="{{ url_for('web.explain', what='fcpm', period='last12', car=car_id) }}"><small>Fuel per {{ du }}, 12 months</small><b>{{ fcpm|money if fcpm is not none else '—' }}</b><span class="why">How it's worked out</span></a>
+  <a class="tile" href="{{ url_for('web.explain', what='economy', car=car_id) }}"><small>Average economy</small><b>{{ (avg.value|num ~ ' ' ~ econ_unit) if avg else '—' }}</b><span class="why">Every tank</span></a>
+  <div class="tile"><small>Driven, last 12 months</small><b>{{ (driven12|num(0) ~ ' ' ~ du) if driven12 else '—' }}</b><span class="muted">from odometer readings</span></div>
+</div>
+
+<div class="head"><h2>Repairs &amp; maintenance by year</h2></div>
+{% if by_year %}
+<ul class="bars">{% set top = by_year|map(attribute=1)|max %}
+  {% for y, amt in by_year %}<li><a class="lab" href="{{ url_for('web.reports', year=y, car=car_id) }}">{{ y }}</a>{{ charts.bar(amt, top) }}<span class="val">{{ amt|money(False) }}</span></li>{% endfor %}
+</ul>
+{% else %}<div class="empty"><p>Add costs to the work you log to see this.</p></div>{% endif %}
+
+<div class="head"><h2>By category{% if year %}, {{ year }}{% endif %}</h2></div>
+{% if by_cat %}
+<ul class="bars">{% set top = by_cat|map(attribute=1)|max %}
+  {% for name, amt in by_cat %}<li><span class="lab">{{ name }}</span>{{ charts.bar(amt, top) }}<span class="val">{{ amt|money(False) }}</span></li>{% endfor %}
+</ul>
+<p class="hint">Uses each line's cost. Tax, fees, and totals that weren't split into lines are grouped together.</p>
+{% else %}<div class="empty"><p>No costs{% if year %} in {{ year }}{% endif %} yet.</p></div>{% endif %}
+
+{% if by_car %}
+<div class="head"><h2>By car{% if year %}, {{ year }}{% endif %}</h2></div>
+<ul class="bars">{% set top = by_car|map(attribute=1)|max %}
+  {% for name, amt in by_car %}<li><span class="lab">{{ name }}</span>{{ charts.bar(amt, top) }}<span class="val">{{ amt|money(False) }}</span></li>{% endfor %}
+</ul>
+{% endif %}
+
+<div class="head"><h2>Fuel by year</h2></div>
+{% if fuel_by_year %}
+<ul class="bars">{% set top = fuel_by_year|map(attribute=1)|max %}
+  {% for y, amt in fuel_by_year %}<li><span class="lab">{{ y }}</span>{{ charts.bar(amt, top) }}<span class="val">{{ amt|money(False) }}</span></li>{% endfor %}
+</ul>
+{% else %}<div class="empty"><p>Fill-ups you log show up here.</p></div>{% endif %}
+
+{% if trend|length > 1 %}
+<div class="head"><h2>Economy, last {{ trend|length }} tanks</h2><a href="{{ url_for('web.explain', what='economy', car=car_id) }}">Every tank</a></div>
+<div class="card trendbox">
+  <div class="ax"><span>{{ trend|max|num }}</span><span>{{ trend|min|num }}</span></div>
+  {{ charts.line(trend) }}
+</div>
+<p class="hint">{{ econ_unit }}, oldest on the left.</p>
+{% endif %}
+{% endblock %}

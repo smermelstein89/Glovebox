@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}Scan a receipt{% endblock %}
+{% block body %}
+<h1>Scan a receipt</h1>
+<p class="lede">Take a photo of the shop paperwork (or pick a PDF they emailed). Glovebox reads it right here in your container, nothing is sent anywhere, and you check everything before it's saved.</p>
+{% if missing %}
+<div class="notice error"><p>Reading receipts needs {{ missing|join(' and ') }}, which isn't installed in the container yet. In the container's console run:</p>
+  <pre class="copy">apt install -y {{ missing|join(' ') }}</pre></div>
+{% endif %}
+<form class="f card stack" method="post" enctype="multipart/form-data" novalidate>{{ guard() }}
+  {% if G.cars|length > 1 %}
+  <div class="field"><label for="car_id">Car <span class="muted">(read from the VIN if it's on the receipt)</span></label>
+    <select id="car_id" name="car_id"><option value="">Work it out from the receipt</option>
+      {% for c in G.cars %}<option value="{{ c.id }}" {% if c.id == car_id %}selected{% endif %}>{{ car_label(c) }}</option>{% endfor %}</select></div>
+  {% endif %}
+  <div class="field{% if errors.get('photos') %} bad{% endif %}">
+    <label for="photos">Receipt photo or PDF</label>
+    <input type="file" id="photos" name="photos" accept="image/*,application/pdf" multiple>
+    {% if errors.get('photos') %}<span class="err">{{ errors.photos }}</span>{% else %}<span class="hint">Several pages? Choose them all at once (up to 6).</span>{% endif %}
+  </div>
+  <div class="savebar"><button class="btn primary" {% if missing %}disabled{% endif %}>Read receipt</button>
+    <a class="btn" href="{{ url_for('web.log', car=manual_car) }}">Type it instead</a></div>
+</form>
+<section class="card stack">
+  <h2>For the best read</h2>
+  <ul>
+    <li>Lay the receipt flat in good light, and fill the frame with it.</li>
+    <li>Hold the phone straight above it, and tap to focus on the text.</li>
+    <li>Long receipt? Take it in two photos and choose both.</li>
+  </ul>
+</section>
+{% endblock %}
