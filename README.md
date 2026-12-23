@@ -2,13 +2,13 @@
 
 A small self-hosted service log for your cars: repairs and maintenance (one shop visit, any number of lines, receipt photos), **receipt scanning that reads the shop paperwork for you, offline**, fill-ups, mileage readings, reminders by distance and/or months, spending reports, and a printable service history for when you sell.
 
-Version **1.1.0** · runs in a Proxmox LXC container on your home network · reached from away through your router's Tailscale subnet route.
+Version **1.2.0** · runs in a Proxmox LXC container on your home network · reached from away through your router's Tailscale subnet route · installed and updated by the shared Homelab kit (`appsync glovebox`).
 
 ---
 
 ## Requirements
 
-Worked out for this app: Flask + Gunicorn (one process, four threads), SQLite in one file, photos on disk. Expected use is 2 cars, about 10 shop visits, 50 mileage updates and 100 fill-ups a year, with 2–3 receipt photos per visit.
+Worked out for this app: Flask + Gunicorn (one process, four threads), SQLite in one file, photos on disk, Tesseract for receipts. Expected use is 2 cars, about 10 shop visits, 50 mileage updates and 100 fill-ups a year, with 2–3 receipt photos per visit. The container spec is also in `deploy/ct.env`; `glovebox-update --check` reports if a release needs more.
 
 ### Container or VM?
 
@@ -18,31 +18,31 @@ An **unprivileged LXC container**. Glovebox needs no Docker, kernel modules, GPU
 
 | | Minimum | Recommended | Why |
 |---|---|---|---|
-| CPU cores | 1 | 1 | Pages take a few ms. Shrinking a 12 MP photo takes about a second on one core. |
+| CPU cores | 1 | 1 | Pages take a few ms. Reading a receipt photo takes 3–10 s on one core. |
 | RAM | 384 MB | 512 MB | About 40 MB for the app at rest. Reading a receipt peaks at about 150 MB (Tesseract plus the photo). Debian needs about 30 MB. |
-| Swap | 256 MB | 512 MB | Headroom while `pip` installs packages during an update. |
+| Swap | 256 MB | 512 MB | Headroom while apt installs packages. |
 | Root disk | 4 GB | 8 GB | See the breakdown below. |
-| Extra mount points | none | none | Optional bind mount for the data (section 10). |
+| Extra mount points | none | none | Optional bind mount for the data (see the end). |
 
 Root disk breakdown:
 
 | Part | Size |
 |---|---|
-| Debian 12 standard + python3-venv | ~0.9 GB |
-| Python venv (Flask, Gunicorn, Pillow, dotenv) | ~80 MB |
+| Debian 13 standard | ~0.9 GB |
+| Python, Flask, Gunicorn, Pillow, dotenv (Debian packages) | ~60 MB |
 | Tesseract OCR + English data + Poppler (receipt scanning) | ~40 MB |
 | Data file now | < 1 MB |
 | Data growth | ~1–2 KB per record, so ~0.5 MB/year at your pace |
 | Photos | ~300–500 KB each after resizing + 30 KB thumbnail, so ~25 MB/year at 60 photos/year |
 | Scan originals | full-size photos kept only until a scan is saved or discarded (30 days at most): a few MB at a time |
-| Data backups | 30 × the data file, so < 20 MB even after 10 years. Photos aren't copied. |
-| App backups from updates | 5 × ~0.3 MB |
+| Glovebox's own daily backups | 30 × the data file, so < 20 MB even after 10 years. Photos aren't copied. |
+| Update backups (`/var/backups/glovebox`) | app + data + settings per update, never deleted automatically: about the size of your photos each time. Clear old ones now and then. |
 | Logs (journald) | capped by journald, typically < 100 MB |
-| **10 years total** | **~1.5 GB**. 4 GB is enough; 8 GB leaves room for OS updates and a lot more photos. |
+| **10 years total** | **~1.5 GB** plus update backups. 8 GB leaves plenty of room. |
 
 ### OS template
 
-Tested target: **Debian 12** (Python 3.11). It also works on Debian 13 (Python 3.13) and Ubuntu 24.04 (Python 3.12). It needs Python 3.9 or newer.
+Tested target: **Debian 13** (Python 3.13). Debian 12 (Python 3.11) also works. Python comes from Debian's packages, not pip.
 
 ### Container features
 
@@ -55,40 +55,37 @@ Tested target: **Debian 12** (Python 3.11). It also works on Debian 13 (Python 3
 - **Bridge:** `vmbr0` (or whichever bridge your LAN is on), no VLAN tag unless your LAN uses one. IPv4 by DHCP; IPv6 optional.
 - **Hostname:** `glovebox`.
 - **Fixed address:** add a DHCP reservation for the container's MAC address on your router, so the address never changes. You can set a static IP in `net0` instead.
-- **Port:** **8038**, set by `PORT` in the settings file. Reach it from your LAN, and from away through your router's Tailscale subnet route.
-- **Outbound access:**
-  - During setup: Debian package mirrors and PyPI (pypi.org, files.pythonhosted.org).
-  - During an update: PyPI if `requirements.txt` changed, and Debian mirrors if the update needs a new system package (v1.1.0 adds Tesseract and Poppler).
-  - While running: none. Glovebox works with no internet once installed, and receipts are read inside the container.
+- **Port:** **8038** (`APP_PORT` in `deploy/app.env`, `PORT` in `/opt/glovebox/.env`). Reach it from your LAN, and from away through your router's Tailscale subnet route.
+- **Outbound access:** Debian package mirrors during install, and during an update that adds a package. While running: none. Glovebox works with no internet, and receipts are read inside the container.
 - **DNS:** add a local name on your router's DNS, e.g. `glovebox.lan` or `glovebox.home.arpa`, pointing to the reserved IP. Devices on Tailscale only resolve that name if Tailscale **split DNS** sends your local domain to the router. Otherwise use the IP when you're away.
-- **Firewall:** only port 8038 needs to be reachable, and only from your LAN. The app also refuses other networks itself (`ALLOWED_NETWORKS`, 403). A matching nftables rule is written to `/etc/glovebox/nftables-glovebox.nft`, or you can add the same rule in the Proxmox firewall for this CT. **Never forward a port on your router** to it.
+- **Firewall:** only port 8038 needs to be reachable, and only from your LAN. The app also refuses other networks itself (`ALLOWED_NETWORKS`). `deploy/nftables-glovebox.nft` is a matching nftables rule, or make the same rule in the Proxmox firewall for this CT. **Never forward a port on your router** to it.
 
 ### Time zone and clock
 
-"Today" is worked out in `TIMEZONE` from the settings file. The installer copies the container's time zone, and `--timezone host` below makes that the host's. The clock comes from the Proxmox host, so make sure the host's NTP is working.
+"Today" is worked out in `TIMEZONE` (default America/New_York) from `/opt/glovebox/.env`. The clock comes from the Proxmox host, so make sure the host's NTP is working.
 
 ### Backups
 
-`vzdump` (Proxmox Backup) covers everything: code, settings, data, photos and Glovebox's own backups, all under `/opt/glovebox`, `/etc/glovebox` and `/var/lib/glovebox`. The exception is a bind mount for the data (section 10), which is **not** included unless you add `backup=1`.
+`vzdump` (Proxmox Backup) covers everything: code and settings in `/opt/glovebox`, data and photos in `/var/lib/glovebox`, update backups in `/var/backups/glovebox`. The exception is a bind mount for the data, which is **not** included unless you add `backup=1`.
 
 ### Create the container
 
-On the Proxmox host shell. Pick a free CTID; `138` is used here.
+On the Proxmox host shell. Pick a free CTID; `121` is used here.
 
 ```bash
 pveam update
-TEMPLATE=$(pveam available --section system | awk '/debian-12-standard/ {print $2}' | sort -V | tail -1)
+TEMPLATE=$(pveam available --section system | awk '/debian-13-standard/ {print $2}' | sort -V | tail -1)
 pveam download local "$TEMPLATE"
 
-pct create 138 "local:vztmpl/$TEMPLATE" \
+pct create 121 "local:vztmpl/$TEMPLATE" \
   --hostname glovebox \
-  --description "Glovebox v1.1.0 · http://glovebox.lan:8038" \
+  --description "Glovebox · http://glovebox.lan:8038" \
   --cores 1 --memory 512 --swap 512 \
   --rootfs local-lvm:8 \
   --net0 name=eth0,bridge=vmbr0,ip=dhcp,ip6=auto \
   --features nesting=1 --unprivileged 1 --onboot 1 \
   --timezone host --ostype debian \
-  --tags glovebox,v1.1.0 \
+  --tags glovebox \
   --start 1
 ```
 
@@ -96,47 +93,51 @@ For a static address instead of DHCP, use `ip=192.168.1.38/24,gw=192.168.1.1` in
 
 ---
 
-## Install
+## Install and update
 
-1. **Create the container** with the command above, or in the web UI with the same values (Options → Features → Nesting on).
-2. **Fix its address:** add a DHCP reservation on your router, and a local DNS name if your router supports one.
-3. **Copy the zip in and run the installer.** From your computer:
+Both go through the shared Homelab kit (smermelstein89/Homelab-tools, `kit/`), the same way as every app on the tower. `main` on GitHub is what gets deployed.
 
-   ```bash
-   scp glovebox-web-v1.1.0.zip root@<proxmox-host>:/root/
-   ssh root@<proxmox-host> pct push 138 /root/glovebox-web-v1.1.0.zip /root/glovebox-web-v1.1.0.zip
-   ```
+**On the Proxmox host:**
 
-   Then in the container (Proxmox → CT 138 → Console, or `pct enter 138`):
+```bash
+appsync glovebox
+```
 
-   ```bash
-   apt update && apt install -y unzip
-   cd /root && unzip glovebox-web-v1.1.0.zip
-   bash glovebox-web-v1.1.0/deploy/install.sh
-   ```
+appsync says first whether this is a first install or an update vX → vY, sends `main` to the CT, and runs `deploy/install.sh`. Afterwards it prints the running version, the URL, `deploy/TEST.md` and the rollback command. If it fails, its log is on the repo's `appsync-logs` branch.
 
-   To bring in data from another Glovebox, add the export to the last line: `… install.sh /root/glovebox-2026-11-29-v1.1.0-with-photos.zip`.
+**By hand, in the CT** (for example without appsync):
 
-   If an earlier run stopped partway, just run it again: it starts over without losing anything.
+```bash
+cd /root && curl -fsSLo glovebox.tar.gz https://github.com/smermelstein89/Glovebox/archive/refs/heads/main.tar.gz
+tar xzf glovebox.tar.gz && bash Glovebox-main/deploy/install.sh          # first install, or any update
+glovebox-update --check /root/glovebox.tar.gz                             # dry run: versions, migrations, new settings, packages
+glovebox-update /root/glovebox.tar.gz                                     # update from the archive
+glovebox-update --rollback                                                # put back the previous version and its data
+```
 
-   The installer:
-   - installs `python3` and `python3-venv`
-   - creates a `glovebox` system user with no login shell
-   - copies the code to `/opt/glovebox/app` (owned by root, read-only to the service) and builds a venv in `/opt/glovebox/venv`
-   - writes `/etc/glovebox/glovebox.env` (mode 640, root:glovebox) with a random secret key, your LAN as the allowed network and the container's time zone
-   - keeps data in `/var/lib/glovebox` (owner glovebox, mode 750), with `backups/` and `photos/` inside
-   - installs the `glovebox` and `glovebox-update` commands, then starts the service and waits for `/healthz`
-   - prints the address, the real RAM and disk use, and a line to paste into the CT's **Notes**
-4. **Open it** at `http://<ip>:8038` or `http://glovebox.lan:8038`. The same address works from anywhere while your phone or laptop is on Tailscale, because your router advertises the LAN.
-5. **On iPhone:** Safari → Share → **Add to Home Screen**. It opens full-screen with its own icon.
+What the kit does, every time:
+
+- **First install:** apt-installs `APP_DEPS` (Python, Flask, Gunicorn, Pillow, Tesseract, Poppler…), creates the `glovebox` user, copies the release to `/opt/glovebox/app`, creates `/opt/glovebox/.env` from `deploy/.env.example`, runs the data migration, starts the service and waits for `/healthz`.
+- **Update:** installs any new packages first, then backs up the app, data, settings and service file to `/var/backups/glovebox/<time>_v<old>_to_v<new>/` (never deleted automatically). It installs the release, adds new settings to `.env`, runs the migration and restarts. If anything fails, including the health check, it **rolls back by itself**.
+- **Never reinstalls over data.** Running the installer on an installed CT hands off to the updater. A downgrade needs `--downgrade`.
+- **Glovebox v1.0–v1.1** used its own layout (`/opt/glovebox/venv`, `/etc/glovebox/glovebox.env`). The first kit update converts it, carries your settings (secret key, allowed networks, time zone, sign-in) into `/opt/glovebox/.env`, and keeps the old files in the backup.
+
+After installing: open `http://<ip>:8038` or `http://glovebox.lan:8038`. On iPhone: Safari → Share → **Add to Home Screen**.
+
+### The `glovebox` command
+
+Glovebox's own commands (its daily data backups, import, sign-in) are a small wrapper. Install it once:
+
+```bash
+install -m 755 /opt/glovebox/app/deploy/glovebox-cli.sh /usr/local/bin/glovebox
+```
 
 ### Who can reach it
 
-- `ALLOWED_NETWORKS` (in `/etc/glovebox/glovebox.env`) defaults to the container's own LAN subnet plus localhost. Everything else gets a 403.
-  - Tailscale through your router normally reaches the container from the router's LAN address (the subnet route rewrites it), so it's already covered.
+- `ALLOWED_NETWORKS=auto` (in `/opt/glovebox/.env`) means the container's own networks plus localhost. Everything else gets a page that shows the device's address and the exact command to allow it. Add more after a comma: `auto,192.168.1.0/24`.
+  - Tailscale through your router normally reaches the container from the router's LAN address (the subnet route rewrites it), so `auto` covers it.
   - If you turned that off (`--snat-subnet-routes=false`), add `100.64.0.0/10`.
-- Firewall: `nft -f /etc/glovebox/nftables-glovebox.nft` applies a rule that only accepts port 8038 from those networks. To keep it after reboots, add it to `/etc/nftables.conf`. You can also make the same rule in the Proxmox firewall for CT 138.
-- **Sign-in** is off by default. Recommendation: leave it off if you're the only one on your network. Turn it on if other people use your Wi-Fi (guests, roommates), because receipts can show your address and phone number. To turn it on, or change the password, run `glovebox set-password` and then `systemctl restart glovebox`.
+- **Sign-in** is off by default. Leave it off if you're the only one on your network. Turn it on if other people use your Wi-Fi (guests, roommates), because receipts can show your address and phone number: run `glovebox set-password`, then `systemctl restart glovebox`.
 - Nothing is ever forwarded from the internet.
 
 ### Optional: HTTPS through a reverse proxy
@@ -150,7 +151,7 @@ glovebox.home.arpa {
 }
 ```
 
-Then set these in `/etc/glovebox/glovebox.env` and run `systemctl restart glovebox`:
+Then set these in `/opt/glovebox/.env` and run `systemctl restart glovebox`:
 
 ```
 SECURE_COOKIES=true
@@ -160,11 +161,7 @@ ALLOWED_NETWORKS=192.168.1.40/32,127.0.0.0/8   # only the proxy may connect dire
 
 ### Port 80 instead of 8038
 
-Set `PORT=80` in the settings file. In `/etc/systemd/system/glovebox.service`, uncomment the two `CAP_NET_BIND_SERVICE` lines. Then run `systemctl daemon-reload && systemctl restart glovebox`. The app never runs as root.
-
-## Getting a release
-
-Each version's zip is in the repo's [`releases/`](releases/) folder (github.com/smermelstein89/Glovebox → `releases`). Download `glovebox-web-vX.Y.Z.zip`; that zip is what the installer and updater use. The source code is on the `main` branch.
+Set `PORT=80` in `/opt/glovebox/.env`. In `/etc/systemd/system/glovebox.service`, uncomment the two `CAP_NET_BIND_SERVICE` lines. Then run `systemctl daemon-reload && systemctl restart glovebox`. The app never runs as root. (An update reinstalls the service file from the release, so prefer a reverse proxy.)
 
 ---
 
@@ -182,23 +179,6 @@ It reads clear, flat, well-lit receipts well. Crumpled, faded or handwritten one
 
 ---
 
-## Updating
-
-Copy the new zip into the container the same way as above, then:
-
-```bash
-glovebox-update /root/glovebox-web-v1.1.0.zip
-```
-
-- It shows the old → new version, replaces itself with the zip's newer updater first, and checks the container still meets the minimum RAM and disk (printing the `pct set` command if not).
-- It backs up the data and the current app, installs, adds any new settings to the `.env` (printing them) and runs data migrations in order.
-- It then checks `/healthz`. If the new version doesn't come up, it **rolls back by itself**: the old code and the data backup go back in.
-- Any older version updates straight to the newest in one step. Your data, settings and backups are kept.
-- It refuses to install an older version unless you add `--downgrade`. A downgrade also restores the data backup made when you left that version.
-- The app shows a one-time "Updated to vX.Y.Z" note, and Help lists every version.
-
----
-
 ## Everyday operations
 
 | Task | Command (in the container) |
@@ -207,30 +187,30 @@ glovebox-update /root/glovebox-web-v1.1.0.zip
 | Live log | `journalctl -u glovebox -f` |
 | Restart | `systemctl restart glovebox` |
 | Health check | `curl -s localhost:8038/healthz` |
-| Version | `glovebox version` |
-| Make a backup now | `glovebox backup` |
-| List backups | `glovebox backups` |
-| Restore a backup | `glovebox restore NAME.db && systemctl restart glovebox` |
+| Version | `cat /opt/glovebox/app/VERSION` |
+| Undo the last update | `glovebox-update --rollback` |
+| Daily data backups | `glovebox backups`, `glovebox backup`, `glovebox restore NAME.db && systemctl restart glovebox` |
 | Import an export | `glovebox import /var/lib/glovebox/export.zip` |
 | Sign-in on/off | `glovebox set-password` (blank = off), then restart |
-| Edit settings | `nano /etc/glovebox/glovebox.env`, then restart |
+| Edit settings | `nano /opt/glovebox/.env`, then `systemctl restart glovebox` |
 
 ### Troubleshooting
 
 | You see | Fix |
 |---|---|
+| A deploy failed | Read the log: `git fetch origin appsync-logs && git show origin/appsync-logs:logs/latest.log` (in the repo), or on the host in `~/.config/appsync/logs/glovebox/`. The kit has already rolled back. |
 | `status=226/NAMESPACE` in the log | Turn on nesting: Proxmox → CT → Options → Features → Nesting, then restart the container. |
 | "This form expired" on every save | You're on plain `http://` with `SECURE_COOKIES=true`. Set it to `false` and restart. |
-| 403 "Not available from this network" | That device's network isn't in `ALLOWED_NETWORKS`. The page shows the device's address and the exact command to add it; then restart. Common on a separate VLAN/subnet for phones and laptops, or Tailscale with SNAT off (`100.64.0.0/10`). |
+| "Not available from this network" | That device's network isn't in `ALLOWED_NETWORKS`. The page shows the device's address and the exact command to add it. Common on a separate VLAN for phones and laptops, or Tailscale with SNAT off (`100.64.0.0/10`). |
 | Works at home but not away | In the Tailscale admin console, check the router's subnet route is **approved** and your phone has Tailscale on. |
 | `glovebox.lan` doesn't resolve away from home | Use the IP, or set up Tailscale split DNS for your local domain pointing at the router. |
-| Dates off by one day | Set `TIMEZONE` in the settings file (e.g. `America/New_York`) and restart. |
-| "Glovebox can't read its data file" | Nothing will be written. Run `glovebox backups`, then `glovebox restore <newest>` and restart. |
-| `glovebox: command not found` | Log out and back in once (the installer adds `/usr/local/bin` to root's PATH), or type `/usr/local/bin/glovebox`. |
-| Scan says Tesseract isn't installed | In the container: `apt install -y tesseract-ocr tesseract-ocr-eng poppler-utils`, then try again. |
+| Dates off by one day | Set `TIMEZONE` in `/opt/glovebox/.env` (e.g. `America/New_York`) and restart. |
+| "Glovebox can't read its data file" | Nothing will be written. `glovebox-update --rollback`, or `glovebox backups` then `glovebox restore <newest>` and restart. |
+| `glovebox: command not found`, or it mentions a venv | Install the wrapper (see "The `glovebox` command" above). |
+| An update says it couldn't install packages | apt needs internet for that step. Nothing was changed; try again when online. |
+| Scan says Tesseract isn't installed | `apt install -y tesseract-ocr tesseract-ocr-eng poppler-utils`, then try again. |
 | A receipt reads badly | Retake it flat, in good light, filling the frame. Or tap **Type it in** (the photo is still kept). |
 | An iPhone photo won't upload | Settings → Camera → Formats → **Most Compatible**, or pick the photo from Files. |
-| Update stopped at "packages changed: downloading" | The container needs internet for that one step (PyPI). It rolled back; try again when online. |
 
 ### Optional: keep the data on a host dataset
 
@@ -248,7 +228,8 @@ In an unprivileged container, IDs are shifted by 100000. The `glovebox` user's U
 ## How it's built
 
 - **Stack:** Flask and Jinja2, served by Gunicorn. No JavaScript framework, no build step, no database server. Every page works without JavaScript; `static/app.js` only adds conveniences (Today buttons, quick picks, live totals, delete confirmations, an unsaved-changes warning).
-- **Packages:** Flask, gunicorn, python-dotenv, and **Pillow**, which shrinks photos, turns them upright and strips GPS data (LOG.md D4).
+- **Packages:** Flask, Gunicorn, python-dotenv and **Pillow** (which shrinks photos, turns them upright and strips GPS data, LOG.md D4), from Debian in production (`APP_DEPS`) and from `requirements.txt` for development. Tesseract and Poppler read receipts.
+- **Deploy files:** `deploy/app.env` (the contract), `VERSION`, `deploy/glovebox.service`, `deploy/.env.example`, `deploy/ct.env`, `deploy/TEST.md`. `deploy/install.sh` and `deploy/glovebox-update` come from the Homelab kit: never edit them here (`tools/check.sh` checks), change the kit and re-vendor with `bash kit/vendor.sh <this repo>`.
 - **Code:**
   - `glovebox/logic.py`: every calculation, with no I/O
   - `imports.py`: paste/CSV/JSON parsing
@@ -267,9 +248,9 @@ In an unprivileged container, IDs are shifted by 100000. The `glovebox` user's U
 ```bash
 python3 -m venv .venv && . .venv/bin/activate
 pip install -r requirements.txt pytest
-cp .env.example .env    # then set DATA_DIR=./data and ALLOWED_NETWORKS=127.0.0.0/8
-python wsgi.py          # http://127.0.0.1:8038
-pytest -q
+cp deploy/.env.example .env    # then set DATA_DIR=./data
+python wsgi.py                 # http://127.0.0.1:8038
+bash tools/check.sh            # every check, including the tests and the kit checksum
 ```
 
 ## Try this first

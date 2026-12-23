@@ -1,4 +1,4 @@
-"""Gunicorn settings. Host and port come from /etc/glovebox/glovebox.env."""
+"""Gunicorn settings. Host and port come from /opt/glovebox/.env."""
 import os
 
 bind = f"{os.environ.get('HOST', '0.0.0.0')}:{os.environ.get('PORT', '8038')}"

@@ -1,17 +1,17 @@
 #!/bin/sh
-# /usr/local/bin/glovebox: runs Glovebox's command-line helpers as the glovebox user.
-# Try: glovebox version | check | backups | backup | restore NAME | import FILE | set-password
-set -a
-. /etc/glovebox/glovebox.env
-set +a
+# Glovebox's own commands, as the glovebox user with its settings. Install once with:
+#   install -m 755 /opt/glovebox/app/deploy/glovebox-cli.sh /usr/local/bin/glovebox
+# Then: glovebox version | check | backups | backup | restore NAME | import FILE | set-password
+# (Installing and updating are glovebox-update's job.)
+ENV=/opt/glovebox/.env
 cd /opt/glovebox/app || exit 1
-PY=/opt/glovebox/venv/bin/python
 case "$1" in
-  set-password|env-merge)
+  set-password)
     [ "$(id -u)" = 0 ] || { echo "Run with sudo."; exit 1; }
-    exec "$PY" -m glovebox.cli "$@" ;;
+    exec python3 -m glovebox.cli "$@" "$ENV" ;;
 esac
 if [ "$(id -u)" = 0 ]; then
-  exec runuser -u glovebox -- "$PY" -m glovebox.cli "$@"
+  exec runuser -u glovebox -- sh -c 'set -a; . "$0"; set +a; exec python3 -m glovebox.cli "$@"' "$ENV" "$@"
 fi
-exec "$PY" -m glovebox.cli "$@"
+set -a; . "$ENV"; set +a
+exec python3 -m glovebox.cli "$@"

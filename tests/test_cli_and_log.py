@@ -20,14 +20,14 @@ def test_parse_changes():
     assert out[1]["notes"] == ["First"]
 
 
-def test_env_merge_adds_only_missing_settings(tmp_path, capsys):
-    env = tmp_path / "glovebox.env"
-    env.write_text("SECRET_KEY=abc\nPORT=8038\n")
-    cli.main(["env-merge", str(env)])
-    text = env.read_text()
-    assert "SECRET_KEY=abc" in text and "MAX_UPLOAD_MB=40" in text and text.count("PORT=") == 1
-    cli.main(["env-merge", str(env)])
-    assert "no new settings" in capsys.readouterr().out
+def test_migrate_check_is_a_dry_run(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "d"))
+    assert cli.main(["migrate", "--check"]) == 0
+    assert "No data yet" in capsys.readouterr().out and not (tmp_path / "d" / "glovebox.db").exists()
+    cli.main(["migrate"])
+    capsys.readouterr()
+    assert cli.main(["migrate", "--check"]) == 0
+    assert "up to date" in capsys.readouterr().out
 
 
 def test_set_env_replaces_value(tmp_path):

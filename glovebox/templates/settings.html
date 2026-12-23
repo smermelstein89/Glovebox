@@ -77,7 +77,7 @@
 <section class="card stack">
   <h2>Access</h2>
   <p>Open Glovebox at <b>http://{{ request.host }}</b> on your home network, or from anywhere through Tailscale.</p>
-  <p class="hint">Sign-in is {{ 'on' if login_on else 'off' }}. {{ 'Turn it off' if login_on else 'Turn it on' }} by editing <code>/etc/glovebox/glovebox.env</code> (see the README).</p>
+  <p class="hint">Sign-in is {{ 'on' if login_on else 'off' }}. {{ 'Turn it off' if login_on else 'Turn it on' }} by editing <code>/opt/glovebox/.env</code> or by running <code>glovebox set-password</code> (see the README).</p>
 </section>
 </div>
 {% endblock %}

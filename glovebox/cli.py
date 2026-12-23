@@ -2,13 +2,12 @@
 
   glovebox version                 show app and data versions
   glovebox check                   check the data file and print record counts
-  glovebox migrate                 upgrade the data file (backup first)
+  glovebox migrate [--check]       upgrade the data file (backup first); --check only reports
   glovebox backup [reason]         make a backup now
   glovebox backups                 list backups, newest first
   glovebox restore NAME|PATH       restore a backup (current data is backed up first)
   glovebox import FILE             import a Glovebox JSON or zip export (skips duplicates)
   glovebox set-password [ENVFILE]  turn on sign-in, or change the password
-  glovebox env-merge ENVFILE       add any new settings to an existing .env (used by glovebox-update)
 """
 from __future__ import annotations
 
@@ -46,8 +45,22 @@ def cmd_check(args):
 
 
 def cmd_migrate(args):
+    """Upgrade the data file (backup first). --check only says what would run (used by glovebox-update --check)."""
     st = _store()
+    if not st.path.exists():
+        print("No data yet: it is created on first start." if "--check" in args else "No data yet; creating it.")
+        if "--check" in args:
+            return 0
     st.check()
+    current = st.schema_version()
+    if "--check" in args:
+        if current > SCHEMA_VERSION:
+            print(f"Data schema {current} is newer than this version understands ({SCHEMA_VERSION}).")
+            return 1
+        pending = list(range(current + 1, SCHEMA_VERSION + 1))
+        print(f"Data schema {current} -> {SCHEMA_VERSION}: will run migration(s) {pending}" if pending
+              else f"Data schema {current}: up to date")
+        return 0
     done = st.migrate()
     print(f"Data schema now {st.schema_version()}" + (f" (ran migrations {done})" if done else " (already up to date)"))
 
@@ -117,7 +130,7 @@ def cmd_import(args):
 
 def cmd_set_password(args):
     from werkzeug.security import generate_password_hash
-    env = Path(args[0] if args else "/etc/glovebox/glovebox.env")
+    env = Path(args[0] if args else "/opt/glovebox/.env")
     pw = getpass.getpass("New password (blank turns sign-in off): ")
     if pw and pw != getpass.getpass("Type it again: "):
         print("They didn't match. Nothing changed.")
@@ -150,26 +163,9 @@ def _set_env(env: Path, key: str, value: str):
     os.replace(tmp, env)
 
 
-def cmd_env_merge(args):
-    env = Path(args[0])
-    have = set()
-    for line in env.read_text().splitlines():
-        if "=" in line and not line.lstrip().startswith("#"):
-            have.add(line.split("=", 1)[0].strip())
-    added = [k for k in DEFAULTS if k not in have]
-    if added:
-        with env.open("a") as fh:
-            fh.write(f"\n# Added by the v{__version__} update\n")
-            for k in added:
-                fh.write(f"{k}={DEFAULTS[k]}\n")
-                print(f"  new setting: {k}={DEFAULTS[k]}")
-    else:
-        print("  no new settings")
-
-
 COMMANDS = {"version": cmd_version, "check": cmd_check, "migrate": cmd_migrate, "backup": cmd_backup,
             "backups": cmd_backups, "restore": cmd_restore, "import": cmd_import,
-            "set-password": cmd_set_password, "env-merge": cmd_env_merge}
+            "set-password": cmd_set_password}
 
 
 def main(argv=None):

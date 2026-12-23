@@ -1,191 +1,381 @@
-#!/usr/bin/env bash
-# Update Glovebox from a release zip. Run as root inside the container:
-#   glovebox-update /root/glovebox-web-vX.Y.Z.zip            (any older version straight to this one)
-#   glovebox-update /root/glovebox-web-vX.Y.Z.zip --downgrade (go back; restores the matching data backup)
-#   add --yes to skip questions
-# Keeps your data, settings (.env) and backups. Backs up first; rolls back by itself if the new version
-# doesn't start.
-set -Eeuo pipefail
-export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$PATH"
-export LC_ALL=C.UTF-8 LANG=C.UTF-8
+#!/bin/bash
+# appkit 1.1.0 — the shared updater for homelab web apps (smermelstein89/Homelab-tools/kit).
+# Do not edit inside an app repo: change it in Homelab-tools and re-vendor (kit/vendor.sh).
+#
+# Each app carries this file as deploy/<app>-update. It is installed in the CT as
+# /usr/local/sbin/<app>-update and reads everything app-specific from deploy/app.env.
+#
+#   <app>-update <app>-vX.Y.Z.tar.gz [--downgrade]   update in place: backup → install → migrate → restart → health
+#   <app>-update --check <app>-vX.Y.Z.tar.gz         dry run: versions, migrations, new settings, CT changes
+#   <app>-update --rollback                          restore the previous app and its matching data backup
+#   <app>-update --from-dir <folder> [--downgrade]   update from an unpacked tree (used by install.sh / appsync)
+#   <app>-update --install <folder>                  first install (used by install.sh)
+#
+# Backups go to /var/backups/<app>/<time>_v<old>_to_v<new>/ and are never deleted.
+# Any failure after the backup rolls back automatically.
+set -euo pipefail
 
-APP=glovebox
-ROOT=/opt/$APP
-DATA=/var/lib/$APP
-ENV=/etc/$APP/$APP.env
-SELF=/usr/local/sbin/glovebox-update
+KIT_VERSION="1.1.0"
+R="${APPKIT_ROOT:-}"                     # test prefix; empty in production
+SYSTEMCTL="${APPKIT_SYSTEMCTL:-systemctl}"
+APT="${APPKIT_APT:-apt-get}"             # "true" skips package installs (tests)
+DPKG="${APPKIT_DPKG:-dpkg-query}"
+ME="$(basename "$0")"
+APP="${ME%-update}"                      # trainhub-update → trainhub
+[[ $APP =~ ^[a-z0-9-]+$ && $APP != "$ME" ]] || { echo "ERROR: run me as <app>-update (got $ME)" >&2; exit 1; }
+BASE="$R/opt/$APP"
+APP_DIR="$BASE/app"
+ENV_FILE="$BASE/.env"
+UNIT="$R/etc/systemd/system/$APP.service"
+BK_ROOT="$R/var/backups/$APP"
+SELF="$R/usr/local/sbin/$APP-update"
+SVC_USER="$APP"
 
-say() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
-warn() { printf '\033[33m%s\033[0m\n' "$*"; }
-die() { printf '\n\033[31mError: %s\033[0m\n' "$*" >&2; exit 1; }
+say() { printf '%s\n' "$*"; }
+die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
+[ "$(id -u)" = 0 ] || die "run as root (inside the CT)"
 
-ZIP=""; DOWNGRADE=0; YES=0
-for a in "$@"; do
-  case "$a" in
-    --downgrade) DOWNGRADE=1 ;;
-    --yes|-y) YES=1 ;;
-    -h|--help) sed -n '2,8p' "$0"; exit 0 ;;
-    *) ZIP="$a" ;;
-  esac
-done
-[[ $EUID -eq 0 ]] || die "Run as root."
-[[ -n "$ZIP" && -f "$ZIP" ]] || die "Usage: glovebox-update /root/glovebox-web-vX.Y.Z.zip  (file not found: ${ZIP:-none given})"
-[[ -d $ROOT/app ]] || die "Glovebox isn't installed here. Use deploy/install.sh from the zip."
-
-confirm() {
-  [[ $YES -eq 1 ]] && return 0
-  read -r -p "$1 [y/N] " ans
-  [[ "$ans" =~ ^[Yy] ]]
-}
-
-WORK="$(mktemp -d /tmp/glovebox-update.XXXXXX)"
-cleanup() { rm -rf "$WORK"; }
+TMP=""
+cleanup() { [ -n "$TMP" ] && rm -rf "$TMP"; return 0; }   # only our own temp extract
 trap cleanup EXIT
-python3 -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' "$ZIP" "$WORK" \
-  || die "Couldn't unzip $ZIP"
-VFILE="$(find "$WORK" -path '*/glovebox/version.py' | head -1)"
-[[ -n "$VFILE" ]] || die "$ZIP doesn't look like a Glovebox release."
-SRC="$(dirname "$(dirname "$VFILE")")"
 
-# 1. Always use the newest update steps: replace this script first, then re-run it.
-if [[ -z "${GLOVEBOX_UPDATER_REEXEC:-}" ]] && ! cmp -s "$SRC/deploy/glovebox-update" "$(readlink -f "$0")"; then
-  install -m 755 "$SRC/deploy/glovebox-update" "$SELF"
-  echo "Updated glovebox-update itself; continuing with the new one."
-  cleanup
-  GLOVEBOX_UPDATER_REEXEC=1 exec "$SELF" "$@"
-fi
-
-ver() { sed -n "s/^$2 = \"\{0,1\}\([^\"]*\)\"\{0,1\}$/\1/p" "$1/glovebox/version.py"; }
-OLD="$(ver $ROOT/app __version__)";  NEW="$(ver "$SRC" __version__)"
-OLD_SCHEMA="$(ver $ROOT/app SCHEMA_VERSION)"; NEW_SCHEMA="$(ver "$SRC" SCHEMA_VERSION)"
-MIN_RAM="$(ver "$SRC" MIN_RAM_MB)"; MIN_DISK="$(ver "$SRC" MIN_FREE_DISK_MB)"
-CMP="$(python3 -c 'import sys; a, b = (tuple(int(x) for x in v.split(".")) for v in sys.argv[1:]); print((a > b) - (a < b))' "$NEW" "$OLD")"
-
-say "Glovebox v$OLD → v$NEW"
-if [[ "$CMP" == "-1" && $DOWNGRADE -eq 0 ]]; then
-  die "v$NEW is older than the installed v$OLD. To go back on purpose, add --downgrade."
-fi
-[[ "$CMP" == "0" ]] && warn "Same version: reinstalling v$NEW."
-
-# 2. Does the container meet this version's minimums?
-RAM="$(free -m | awk '/^Mem:/ {print $2}')"
-FREE="$(df -Pm / | awk 'NR==2 {print $4}')"
-if (( RAM < MIN_RAM )); then
-  warn "This version needs at least ${MIN_RAM} MB of RAM; the container has ${RAM} MB."
-  warn "On the Proxmox host run:  pct set <CTID> --memory ${MIN_RAM}"
-  confirm "Continue anyway?" || exit 1
-fi
-if (( FREE < MIN_DISK )); then
-  warn "Only ${FREE} MB of disk is free; this update needs ${MIN_DISK} MB."
-  warn "On the Proxmox host run:  pct resize <CTID> rootfs +2G"
-  confirm "Continue anyway?" || exit 1
-fi
-
-# 3. System packages this version needs (e.g. Tesseract for receipt scanning), before anything stops.
-if [[ -f "$SRC/deploy/apt-packages.txt" ]]; then
-  WANT="$(grep -v '^\s*#' "$SRC/deploy/apt-packages.txt" | tr '\n' ' ')"
-  MISSING=""
-  for p in $WANT; do dpkg -s "$p" >/dev/null 2>&1 || MISSING="$MISSING $p"; done
-  if [[ -n "$MISSING" ]]; then
-    say "Installing system packages:$MISSING"
-    if ! { DEBIAN_FRONTEND=noninteractive apt-get update -q >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get install -y -q $MISSING >/dev/null; }; then
-      warn "Couldn't install$MISSING (no internet?). Glovebox still updates; features that need them stay off"
-      warn "until you run:  apt install -y$MISSING"
-    fi
-  fi
-fi
-
-# 4. For a downgrade, find the data backup made when this older version was upgraded away from.
-RESTORE_NAME=""
-if [[ "$CMP" == "-1" ]]; then
-  RESTORE_NAME="$(ls -1t $DATA/backups/pre-update-from-v$NEW-to-*.db 2>/dev/null | head -1 | xargs -r basename)"
-  if [[ -z "$RESTORE_NAME" && "$NEW_SCHEMA" != "$OLD_SCHEMA" ]]; then
-    die "No backup from v$NEW was found, and its data format differs (schema $NEW_SCHEMA vs $OLD_SCHEMA). Can't downgrade safely."
-  fi
-  if [[ -n "$RESTORE_NAME" ]]; then
-    warn "Downgrading restores your data from $RESTORE_NAME. Anything logged since then is lost"
-    warn "(a backup of today's data is kept, so you can upgrade again and restore it)."
-  fi
-  confirm "Downgrade to v$NEW?" || exit 1
-fi
-
-say "Backing up data and the current app"
-/usr/local/bin/glovebox backup "pre-update-from-v$OLD-to-v$NEW" >/dev/null
-BACKUP_NAME="$(ls -1t $DATA/backups/pre-update-from-v$OLD-to-v$NEW-*.db | head -1 | xargs basename)"
-echo "  data backup: $BACKUP_NAME"
-install -d -o $APP -g $APP -m 750 $DATA/app-backups
-tar -czf "$DATA/app-backups/app-v$OLD-$(date +%Y%m%d-%H%M%S).tgz" -C $ROOT app
-ls -1t $DATA/app-backups/app-v*.tgz | tail -n +6 | xargs -r rm -f
-
-say "Installing v$NEW"
-systemctl stop $APP
-rm -rf $ROOT/app.prev $ROOT/venv.prev
-mv $ROOT/app $ROOT/app.prev
-mv $ROOT/venv $ROOT/venv.prev
-
-rollback() {
-  warn "Rolling back to v$OLD…"
-  systemctl stop $APP 2>/dev/null || true
-  rm -rf $ROOT/app.failed $ROOT/venv.failed
-  [[ -d $ROOT/app ]] && mv $ROOT/app $ROOT/app.failed
-  [[ -d $ROOT/venv ]] && mv $ROOT/venv $ROOT/venv.failed
-  mv $ROOT/app.prev $ROOT/app
-  mv $ROOT/venv.prev $ROOT/venv
-  echo "$OLD" > $ROOT/VERSION
-  install -m 755 $ROOT/app/deploy/glovebox-cli.sh /usr/local/bin/glovebox
-  install -m 644 $ROOT/app/deploy/$APP.service /etc/systemd/system/$APP.service
-  systemctl daemon-reload
-  /usr/local/bin/glovebox restore "$BACKUP_NAME" >/dev/null || warn "Couldn't restore $BACKUP_NAME automatically: run  glovebox restore $BACKUP_NAME"
-  systemctl start $APP
-  die "The update to v$NEW failed, so v$OLD and its data were put back. Nothing was lost. Details: journalctl -u $APP -n 50"
+# ------------------------------------------------------------------ app.env (read as text, never sourced)
+kv() {  # kv KEY FILE → value without surrounding quotes ('' if missing)
+  [ -f "$2" ] || { echo ""; return; }
+  sed -n "s/^$1=//p" "$2" | tail -n 1 | tr -d '\r' | sed -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'$/\1/"
 }
-trap 'rollback' ERR
+contract_file() {  # the app.env to use: the new tree's if given, else the installed one
+  if [ -n "${NEW:-}" ] && [ -f "$NEW/deploy/app.env" ]; then echo "$NEW/deploy/app.env"
+  elif [ -f "$APP_DIR/deploy/app.env" ]; then echo "$APP_DIR/deploy/app.env"
+  else echo ""; fi
+}
+c() { local f; f="$(contract_file)"; [ -n "$f" ] && kv "$1" "$f" || echo ""; }
+display() { local d; d="$(c APP_DISPLAY)"; echo "${d:-$APP}"; }
+env_get() { kv "$1" "$2"; }
 
-cp -a "$SRC" $ROOT/app
-rm -rf $ROOT/app/.pytest_cache
-chown -R root:root $ROOT/app
-chmod -R u=rwX,go=rX $ROOT/app
+current_layout() {
+  local probe; probe="$(c APP_LEGACY_PROBE)"
+  if [ -f "$APP_DIR/VERSION" ]; then echo app
+  elif [ -n "$probe" ] && [ -e "$BASE/$probe" ]; then echo legacy      # an older flat install in /opt/<app>
+  else echo none; fi
+}
 
-if cmp -s $ROOT/app/requirements.txt $ROOT/app.prev/requirements.txt; then
-  cp -a $ROOT/venv.prev $ROOT/venv     # same packages: no internet needed
-else
-  echo "  packages changed: downloading"
-  python3 -m venv $ROOT/venv
-  $ROOT/venv/bin/python -m pip install -q --upgrade pip
-  $ROOT/venv/bin/python -m pip install -q -r $ROOT/app/requirements.txt
-fi
-echo "$NEW" > $ROOT/VERSION
-install -m 755 $ROOT/app/deploy/glovebox-cli.sh /usr/local/bin/glovebox
-install -m 644 $ROOT/app/deploy/$APP.service /etc/systemd/system/$APP.service
-[[ -f /etc/profile.d/glovebox-path.sh ]] || printf '%s\n' 'case ":$PATH:" in *:/usr/local/bin:*) ;; *) PATH="/usr/local/sbin:/usr/local/bin:$PATH"; export PATH ;; esac' > /etc/profile.d/glovebox-path.sh
-systemctl daemon-reload
+current_version() {
+  case "$(current_layout)" in
+    app) tr -d '[:space:]' < "$APP_DIR/VERSION" ;;
+    legacy)
+      local v vf; vf="$(c APP_LEGACY_VERSION_FILE)"
+      if [ -n "$vf" ] && [ -f "$BASE/$vf" ]; then v="$(tr -d '[:space:]' < "$BASE/$vf")"; fi   # the old install's own version file
+      [ -n "${v:-}" ] || v="$(c APP_LEGACY_VERSION)"
+      echo "${v:-0.0.0}" ;;
+    *) echo none ;;
+  esac
+}
 
-say "Settings"
-/usr/local/bin/glovebox env-merge $ENV
+ver_lt() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -n1)" = "$1" ]; }
 
-say "Data"
-if [[ -n "$RESTORE_NAME" ]]; then
-  /usr/local/bin/glovebox restore "$RESTORE_NAME"
-fi
-/usr/local/bin/glovebox migrate
+data_dir() {
+  local d; d="$(env_get DATA_DIR "$ENV_FILE")"; [ -n "$d" ] || d="$(c APP_DATA_DIR)"
+  echo "${d:-/var/lib/$APP}"
+}
+port() {
+  local p; p="$(env_get PORT "$ENV_FILE")"; [ -n "$p" ] || p="$(c APP_PORT)"
+  echo "${p:-8038}"
+}
 
-say "Starting"
-systemctl start $APP
-PORT="$(sed -n 's/^PORT=//p' $ENV)"
-ok=""
-for _ in $(seq 1 40); do
-  if curl -fsS "http://127.0.0.1:${PORT:-8038}/healthz" 2>/dev/null | grep -q "\"version\":\"$NEW\""; then ok=1; break; fi
-  sleep 1
-done
-[[ -n "$ok" ]] || false   # triggers the rollback
-trap - ERR
+run_as_service() {  # run_as_service DIR COMMAND — with the .env settings, as the service user
+  local dir="$1" cmd="$2"
+  (
+    set -a; [ -f "$ENV_FILE" ] && . "$ENV_FILE"; set +a
+    DATA_DIR="$R${DATA_DIR:-$(data_dir)}"; export DATA_DIR
+    cd "$dir"
+    if [ -z "$R" ]; then runuser -u "$SVC_USER" -- bash -c "$cmd"
+    else bash -c "$cmd"; fi
+  )
+}
 
-IP="$( { hostname -I 2>/dev/null || true; } | awk '{print $1}')"
-WORD="Updated"; [[ "$CMP" == "-1" ]] && WORD="Downgraded"
-say "$WORD: Glovebox v$OLD → v$NEW"
-echo "  $(curl -fsS "http://127.0.0.1:${PORT:-8038}/healthz")"
-echo "  Data backup from before the update: $BACKUP_NAME"
-echo "  Memory: $(free -m | awk '/^Mem:/ {print $3 " MB used of " $2 " MB"}') · Disk: $(df -h / | awk 'NR==2 {print $3 " used of " $2}')"
-echo "  Proxmox Notes line:  Glovebox v$NEW · http://$IP:${PORT:-8038} · updated $(date +%F)"
-echo "  On the Proxmox host:  pct set <CTID> --tags glovebox,v$NEW"
-echo "  The app shows what's new the next time you open it."
+wait_health() {  # wait_health EXPECTED_VERSION|any → prints the reply, returns 0 when healthy
+  local want="$1" out v path; path="$(c APP_HEALTH)"; path="${path:-/healthz}"
+  for _ in $(seq 1 "${APPKIT_HEALTH_TRIES:-30}"); do
+    if out="$(curl -fsS "http://127.0.0.1:$(port)$path" 2>/dev/null)"; then
+      v="$(printf '%s' "$out" | sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')"
+      if [ "$want" = any ] || [ "$v" = "$want" ]; then
+        say "health: $out"; return 0
+      fi
+    fi
+    sleep 1
+  done
+  return 1
+}
+
+extract() {  # extract ARCHIVE → sets NEW (path of the release folder)
+  TMP="$(mktemp -d)"
+  chmod 0755 "$TMP"   # the service user runs APP_MIGRATE_CHECK in here (mktemp makes it root-only)
+  tar xzf "$1" -C "$TMP" || die "cannot read archive $1"
+  NEW="$(find "$TMP" -mindepth 1 -maxdepth 1 -type d | head -n1)"
+  check_tree "$NEW" "$1"
+}
+check_tree() {
+  [ -f "$1/VERSION" ] && [ -f "$1/deploy/app.env" ] || die "${2:-$1} is not an app release (needs VERSION and deploy/app.env)"
+  [ "$(kv APP_NAME "$1/deploy/app.env")" = "$APP" ] || die "${2:-$1} is $(kv APP_NAME "$1/deploy/app.env"), not $APP"
+}
+
+new_settings() {  # keys in the new .env.example that the current .env lacks
+  local ex="$1/deploy/.env.example" key
+  [ -f "$ex" ] || return 0
+  grep -E '^[A-Z_][A-Z0-9_]*=' "$ex" | while IFS= read -r line; do
+    key="${line%%=*}"
+    grep -qE "^$key=" "$ENV_FILE" 2>/dev/null || echo "$line"
+  done
+}
+
+ct_changes() {  # differences in deploy/ct.env between the running app and the new one
+  local old="$APP_DIR/deploy/ct.env" new="$1/deploy/ct.env"
+  [ -f "$new" ] || return 0
+  if [ ! -f "$old" ]; then grep -vE '^#' "$new" | sed 's/^/  requires /'; return 0; fi
+  diff <(grep -vE '^#' "$old") <(grep -vE '^#' "$new") | sed -n 's/^> /  now requires /p' || true
+}
+
+legacy_entries() {  # what an older install keeps in /opt/<app>: everything but .env (its own app/ folder too)
+  find "$BASE" -mindepth 1 -maxdepth 1 ! -name .env -printf '%f\n' 2>/dev/null | sort
+}
+
+legacy_env_file() {  # an EnvironmentFile= the old unit read settings from (other than our own .env)
+  local f; f="$(sed -n 's/^EnvironmentFile=-\{0,1\}//p' "$UNIT" 2>/dev/null | tail -n1)"
+  [ -n "$f" ] && [ "$R$f" != "$ENV_FILE" ] && [ -f "$R$f" ] && echo "$R$f"
+  return 0
+}
+
+missing_deps() {  # APP_DEPS packages this CT doesn't have yet
+  local p
+  for p in $(c APP_DEPS); do
+    $DPKG -W -f='${Status}' "$p" 2>/dev/null | grep -q "install ok installed" || echo "$p"
+  done
+}
+ensure_deps() {  # install missing APP_DEPS before anything stops; on failure nothing has changed yet
+  [ "$APT" = true ] && return 0
+  local m; m="$(missing_deps | tr '\n' ' ')"; m="${m%% }"
+  [ -n "${m// /}" ] || return 0
+  say "installing packages: $m"
+  export DEBIAN_FRONTEND=noninteractive
+  # shellcheck disable=SC2086  # m is a list of package names
+  { $APT update -qq && $APT install -y -qq $m >/dev/null; } || die "could not install $m (apt needs internet) — nothing was changed"
+}
+
+fix_owner() {
+  [ -n "$R" ] && return 0
+  [ -f "$ENV_FILE" ] && { chown root:"$SVC_USER" "$ENV_FILE"; chmod 0640 "$ENV_FILE"; }
+  local dd; dd="$(data_dir)"; [ -d "$dd" ] && chown -R "$SVC_USER:$SVC_USER" "$dd"
+  return 0
+}
+
+# ------------------------------------------------------------------ backup / restore
+backup_current() {  # backup_current LABEL → sets B
+  local layout; layout="$(current_layout)"
+  B="$BK_ROOT/$(date -u +%Y%m%dT%H%M%SZ)_$1"
+  mkdir -p "$B"
+  echo "layout=$layout" > "$B/info"
+  echo "version=$(current_version)" >> "$B/info"
+  local dd; dd="$R$(data_dir)"
+  if [ -d "$dd" ]; then cp -a "$dd" "$B/data"; fi
+  [ -f "$ENV_FILE" ] && cp -a "$ENV_FILE" "$B/env"
+  [ -f "$UNIT" ] && cp -a "$UNIT" "$B/$APP.service"
+  mkdir -p "$B/app"
+  if [ "$layout" = app ]; then cp -a "$APP_DIR/." "$B/app/"
+  elif [ "$layout" = legacy ]; then
+    while IFS= read -r e; do [ -n "$e" ] && cp -a "$BASE/$e" "$B/app/"; done < <(legacy_entries)
+  fi
+  echo "status=backed-up" >> "$B/info"
+  say "backup: $B"
+}
+
+restore_from() {  # restore_from BACKUP_DIR — puts app, data, .env and unit back exactly
+  local b="$1" layout dd
+  layout="$(sed -n 's/^layout=//p' "$b/info")"
+  $SYSTEMCTL stop "$APP" 2>/dev/null || true
+  # keep whatever is there now next to the backup instead of deleting it
+  [ -d "$APP_DIR" ] && mv "$APP_DIR" "$b/replaced-app-$(date -u +%H%M%S)"
+  if [ -f "$b/env" ]; then cp -a "$b/env" "$ENV_FILE"
+  elif [ -f "$ENV_FILE" ]; then mv "$ENV_FILE" "$b/replaced-env-$(date -u +%H%M%S)"; fi   # it didn't exist before
+  dd="$R$(data_dir)"
+  if [ -d "$b/data" ]; then
+    [ -d "$dd" ] && mv "$dd" "$b/replaced-data-$(date -u +%H%M%S)"
+    cp -a "$b/data" "$dd"
+  fi
+  if [ "$layout" = app ]; then mkdir -p "$APP_DIR"; cp -a "$b/app/." "$APP_DIR/"
+  elif [ "$layout" = legacy ]; then cp -a "$b/app/." "$BASE/"; fi
+  if [ -f "$b/$APP.service" ]; then cp -a "$b/$APP.service" "$UNIT"; fi
+  fix_owner
+  $SYSTEMCTL daemon-reload
+  $SYSTEMCTL start "$APP"
+}
+
+install_unit() {
+  local sf; sf="$(c APP_SERVICE_FILE)"; sf="${sf:-deploy/$APP.service}"
+  [ -f "$APP_DIR/$sf" ] || die "service file $sf is missing"
+  mkdir -p "$(dirname "$UNIT")"
+  cp "$APP_DIR/$sf" "$UNIT"
+  $SYSTEMCTL daemon-reload
+  $SYSTEMCTL enable "$APP" >/dev/null 2>&1 || true
+}
+
+migrate() {  # migrate DIR — runs APP_MIGRATE if the app has one; fails the update on error
+  local cmd; cmd="$(c APP_MIGRATE)"
+  [ -n "$cmd" ] || { say "migrations: none defined"; return 0; }
+  say "migrations:"
+  local rc=0; run_as_service "$1" "$cmd" 2>&1 | sed 's/^/  /' || rc=$?
+  [ "$rc" -eq 0 ] || { say "migration FAILED (exit $rc)"; return 1; }
+}
+
+finish_message() {
+  say "$(display) v$1 is running. Open http://<this CT's address>:$(port)"
+  say "Settings: $ENV_FILE   Data: $(data_dir)   Backups: /var/backups/$APP   Rollback: $APP-update --rollback"
+}
+
+# ------------------------------------------------------------------ commands
+do_check() {
+  extract "$1"
+  local old new; old="$(current_version)"; new="$(tr -d '[:space:]' < "$NEW/VERSION")"
+  say "$(display): $old → $new"
+  [ "$old" = none ] && say "  not installed here — use deploy/install.sh"
+  if [ "$old" != none ] && ver_lt "$new" "$old"; then say "  this is a DOWNGRADE (needs --downgrade)"; fi
+  [ "$(current_layout)" = legacy ] && say "  converts the older flat install in /opt/$APP to the standard layout"
+  say "migrations:"
+  local chk; chk="$(c APP_MIGRATE_CHECK)"
+  if [ -z "$chk" ]; then say "  (the app defines no migration check)"
+  elif [ -d "$R$(data_dir)" ] && [ -n "$(ls -A "$R$(data_dir)" 2>/dev/null)" ]; then run_as_service "$NEW" "$chk" | sed 's/^/  /'
+  else say "  (no data yet)"; fi
+  say "new settings (added to .env with these defaults):"
+  local ns; ns="$(new_settings "$NEW")"; [ -n "$ns" ] && printf '%s\n' "$ns" | sed 's/^/  /' || say "  none"
+  say "CT changes needed:"
+  local cc; cc="$(ct_changes "$NEW")"; [ -n "$cc" ] && printf '%s\n' "$cc" || say "  none"
+  say "packages to install:"
+  local md; md="$(missing_deps | tr '\n' ' ')"; [ -n "${md// /}" ] && say "  $md" || say "  none"
+}
+
+do_install() {  # do_install SRC_DIR — first install (install.sh has done apt, user and folders)
+  NEW="$1"; check_tree "$NEW"
+  [ "$(current_layout)" = none ] || die "$(display) is already installed — use $APP-update"
+  local new; new="$(tr -d '[:space:]' < "$NEW/VERSION")"
+  say "Installing $(display) v$new"
+  mkdir -p "$APP_DIR" "$R$(data_dir)" "$BK_ROOT"
+  cp -a "$NEW/." "$APP_DIR/"
+  [ -z "$R" ] && chown -R root:root "$APP_DIR"
+  [ -f "$ENV_FILE" ] || { cp "$NEW/deploy/.env.example" "$ENV_FILE"; say "created $ENV_FILE from defaults"; }
+  mkdir -p "$R$(data_dir)"; fix_owner
+  migrate "$APP_DIR"
+  install_unit
+  $SYSTEMCTL start "$APP"
+  wait_health "$new" || die "$(display) did not answer on its health page — check: journalctl -u $APP"
+  install -m 0755 "$APP_DIR/deploy/$APP-update" "$SELF"
+  finish_message "$new"
+}
+
+apply_update() {  # runs in a subshell with set -e: any failure, or die, returns non-zero to do_update
+  local layout="$1" carry=""
+  if [ "$layout" = legacy ]; then
+    # settings the old unit passed as Environment= lines (e.g. a token) carry over; network settings take the new defaults
+    local oldenv; oldenv="$(legacy_env_file)"
+    carry="$( { sed -n 's/^Environment=\([A-Z_][A-Z0-9_]*=.*\)$/\1/p' "$UNIT" 2>/dev/null || true
+                [ -n "$oldenv" ] && grep -E '^[A-Z_][A-Z0-9_]*=' "$oldenv" || true; } | { grep -vE '^(PORT|HOST|DATA_DIR)=' || true; } )"
+    while IFS= read -r e; do [ -n "$e" ] && mv "$BASE/$e" "$BKP/legacy-moved-$e"; done < <(legacy_entries)
+  else
+    mv "$APP_DIR" "$BKP/replaced-app"
+  fi
+  mkdir -p "$APP_DIR"
+  cp -a "$NEW/." "$APP_DIR/"
+  [ -z "$R" ] && chown -R root:root "$APP_DIR"
+
+  # .env: create from the template when missing, then add new settings with defaults
+  if [ ! -f "$ENV_FILE" ]; then
+    cp "$NEW/deploy/.env.example" "$ENV_FILE"
+    say "created $ENV_FILE from defaults"
+    while IFS= read -r kvp; do
+      [ -n "$kvp" ] || continue
+      local k="${kvp%%=*}" v="${kvp#*=}"
+      # replace the line as plain text (values such as password hashes can hold | & $ and quotes)
+      K="$k" L="$kvp" awk 'index($0, ENVIRON["K"] "=") == 1 { if (!d) print ENVIRON["L"]; d = 1; next } { print } END { if (!d) print ENVIRON["L"] }' \
+        "$ENV_FILE" > "$ENV_FILE.new" && mv "$ENV_FILE.new" "$ENV_FILE"
+      say "kept $k from the old service file"
+    done <<< "$carry"
+  else
+    local ns; ns="$(new_settings "$NEW")"
+    if [ -n "$ns" ]; then printf '%s\n' "$ns" >> "$ENV_FILE"; printf '%s\n' "$ns" | sed 's/^/new setting: /'; fi
+  fi
+  mkdir -p "$R$(data_dir)"; fix_owner
+  migrate "$APP_DIR"
+  install_unit
+  $SYSTEMCTL start "$APP"
+  wait_health "$NEWV" || die "v$NEWV did not answer on its health page"
+}
+
+do_update() {  # do_update SRC_DIR [--downgrade]
+  NEW="$1"; local allow_down="${2:-}"; check_tree "$NEW"
+  local layout old; layout="$(current_layout)"; old="$(current_version)"; NEWV="$(tr -d '[:space:]' < "$NEW/VERSION")"
+  [ "$layout" = none ] && die "$(display) is not installed here — run deploy/install.sh"
+  say "$(display): $old → $NEWV"
+  if ver_lt "$NEWV" "$old" && [ "$allow_down" != --downgrade ]; then die "refusing to downgrade $old → $NEWV (pass --downgrade to force)"; fi
+  [ "$old" = "$NEWV" ] && say "same version — reinstalling"
+  ensure_deps
+
+  $SYSTEMCTL stop "$APP" || true
+  backup_current "v${old}_to_v${NEWV}"
+  BKP="$B"
+  # Everything after the backup runs in a subshell with set -e, so ANY failure
+  # (a helper, a migration, die, the health check) comes back here and is rolled back.
+  local rc=0
+  set +e; ( set -e; apply_update "$layout" ); rc=$?; set -e
+  if [ "$rc" -ne 0 ]; then
+    say "update FAILED — rolling back to v$old"
+    restore_from "$BKP"
+    sed -i "s/^status=.*/status=rolled-back/" "$BKP/info"
+    if wait_health any; then say "rolled back: running v$old again"; else say "ROLLBACK DID NOT COME UP — backup is in $BKP"; fi
+    exit 1
+  fi
+  sed -i "s/^status=.*/status=ok/" "$BKP/info"
+  echo "to=$NEWV" >> "$BKP/info"
+  install -m 0755 "$APP_DIR/deploy/$APP-update" "$SELF"
+  [ "$layout" = legacy ] && say "NOTE: $(display) now listens on port $(port)."
+  say "updated: v$old → v$NEWV"
+  finish_message "$NEWV"
+}
+
+do_rollback() {
+  local b
+  b="$(grep -l '^status=ok' "$BK_ROOT"/*/info 2>/dev/null | sort | tail -n1 || true)"
+  [ -n "$b" ] || die "no completed update to roll back"
+  b="$(dirname "$b")"
+  local to; to="$(sed -n 's/^version=//p' "$b/info")"
+  say "rolling back v$(current_version) → v$to (from $b)"
+  $SYSTEMCTL stop "$APP" || true
+  backup_current "pre-rollback_v$(current_version)"
+  sed -i "s/^status=.*/status=safety-copy/" "$B/info"
+  restore_from "$b"
+  sed -i "s/^status=.*/status=rolled-back/" "$b/info"
+  wait_health any || die "service did not come back after rollback — backups are in $BK_ROOT"
+  say "rolled back to v$to"
+  say "Data entered after that update is kept in the safety copy: $B"
+}
+
+# ------------------------------------------------------------------ main
+case "${1:-}" in
+  --check) [ -n "${2:-}" ] || die "usage: $ME --check <archive>"; do_check "$2" ;;
+  --rollback) do_rollback ;;
+  --from-dir) [ -n "${2:-}" ] || die "usage: $ME --from-dir <folder>"; do_update "$2" "${3:-}" ;;
+  --install) [ -n "${2:-}" ] || die "usage: $ME --install <folder>"; do_install "$2" ;;
+  --version) echo "appkit $KIT_VERSION" ;;
+  ""|-h|--help) sed -n '2,15p' "$0" ;;
+  *)
+    ARCHIVE="$1"; shift
+    [ -f "$ARCHIVE" ] || die "no such file: $ARCHIVE"
+    extract "$ARCHIVE"
+    # Replace myself from the archive first, then continue with the new updater.
+    if [ -z "${APPKIT_REEXEC:-}" ] && ! cmp -s "$NEW/deploy/$APP-update" "$0"; then
+      install -m 0755 "$NEW/deploy/$APP-update" "$SELF"
+      say "updater replaced from the archive; continuing with the new one"
+      cleanup; trap - EXIT
+      APPKIT_REEXEC=1 exec "$SELF" "$ARCHIVE" "$@"
+    fi
+    do_update "$NEW" "${1:-}"
+    ;;
+esac

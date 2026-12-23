@@ -5,12 +5,15 @@
 <h1>Glovebox can't read its data file</h1>
 <p class="lede">To keep your records safe, nothing will be written until this is fixed. Error: <code>{{ error }}</code></p>
 <div class="card stack">
-  <h2>Restore the newest good backup</h2>
-  <p>In the container's console (Proxmox → the glovebox CT → Console), run:</p>
+  <h2>Put the last good copy back</h2>
+  <p>In the container's console (on the Proxmox host: <code>pct enter &lt;CTID&gt;</code>), either:</p>
+  <pre class="copy">glovebox-update --rollback</pre>
+  <p class="hint">puts back the app and data from before the last update, or restore one of Glovebox's own daily backups:</p>
   <pre class="copy">glovebox backups
-sudo glovebox restore NAME-OF-BACKUP.db</pre>
-  {% if backups %}<p>Newest backups:</p><ul>{% for b in backups %}<li><code>{{ b }}</code></li>{% endfor %}</ul>
-  {% else %}<p>No backups were found. If the container has a Proxmox backup, restore that instead.</p>{% endif %}
+glovebox restore NAME-OF-BACKUP.db
+systemctl restart glovebox</pre>
+  {% if backups %}<p>Newest daily backups:</p><ul>{% for b in backups %}<li><code>{{ b }}</code></li>{% endfor %}</ul>
+  {% else %}<p>No daily backups were found. Update backups are in <code>/var/backups/glovebox</code>, and Proxmox backups of the container work too.</p>{% endif %}
 </div>
 <p class="muted">Glovebox v{{ version }}</p>
 </main></body></html>

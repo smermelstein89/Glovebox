@@ -44,6 +44,8 @@ Each has the default the app uses until you answer.
 
 ## Answered
 
+- **Homelab tools and the app contract (prompt section 11, 2026-12-19):** Glovebox now follows APP-CONTRACT.md and uses the shared kit → v1.2.0. Deployed with `appsync glovebox`; the kit needed four additions for Glovebox's old layout, made in Homelab-tools as appkit 1.1.0 (D21).
+
 - **Next version (2026-12-16):** receipt scanning, read offline in the container (Tesseract), and the GitHub repo holds the source with each version as a tagged release → v1.1.0.
 
 - **v1.0.1 opened with huge icons:** the device wasn't on an allowed network and the stylesheet was refused along with the page → fixed in v1.0.2 (styles always load; the page shows the fix).
@@ -92,7 +94,19 @@ Each has the default the app uses until you answer.
 - **D19. What gets "Check this".** A field is trusted when the receipt labels it ("Date:", "Mileage In") or it cross-checks: the VIN check digit, the lines adding up to the subtotal or total, a shop you've used before. Everything else is highlighted, and nothing is saved until you press Save.
 - **D20. Originals.** The full-size original is kept only until the visit is saved or discarded (and for 30 days at most), so a failed read can be retried. The kept receipt photo is the usual shrunk copy.
 
+- **D21. The shared Homelab kit installs and updates Glovebox** (Homelab-tools `kit/`, vendored as `deploy/install.sh` and `deploy/glovebox-update`, never edited here). Layout: `/opt/glovebox/app` (release), `/opt/glovebox/.env` (settings), `/var/lib/glovebox` (data), `/var/backups/glovebox` (update backups). My own installer and updater from v1.0–v1.1 are gone. For the conversion the kit gained, in appkit 1.1.0: installing missing packages on update, adopting an old install that has its own `app/` folder (kept in the backup, restored on rollback), carrying settings from the old unit's `EnvironmentFile`, and reading the old version from a file.
+- **D22. Debian packages instead of a pip venv** (`APP_DEPS`: python3-flask, python3-dotenv, python3-pil, gunicorn). Updates need no PyPI and no build step, and apt keeps them patched. `requirements.txt` stays for development. The tests run on current Flask and Pillow; Debian 13 ships Flask 3.1 and Pillow 11.
+- **D23. Settings that work with a template.** The kit creates `.env` straight from `deploy/.env.example`, so it can't hold per-install values. `SECRET_KEY` left blank makes Glovebox create a random key in its data folder (`.secret_key`, 0600). `ALLOWED_NETWORKS=auto` means the container's own networks (from the routing table) plus localhost; more can follow after a comma.
+
 ## Changes
+
+### v1.2.0 — 2026-12-23
+- Data migration: none (schema stays 2). Manual steps: once, `install -m 755 /opt/glovebox/app/deploy/glovebox-cli.sh /usr/local/bin/glovebox`; optionally later `rm -rf /etc/glovebox /etc/profile.d/glovebox-path.sh`. Requirements: unchanged (`deploy/ct.env`); the update apt-installs python3-flask, python3-dotenv, python3-pil and gunicorn, so it needs internet once.
+- Installs and updates with the shared Homelab kit: `appsync glovebox` on the Proxmox host. Updates back up the app, data and settings, run migrations, check health and roll back by themselves; `glovebox-update --check` and `--rollback` work the same as for every other app.
+- The first update converts the v1.0–v1.1 layout and keeps your settings: secret key, allowed networks, time zone, sign-in.
+- Settings live in `/opt/glovebox/.env`. A blank `SECRET_KEY` is generated for you, and `ALLOWED_NETWORKS=auto` allows the container's own networks.
+- The "Not available from this network" page and the data-problem page show the new commands.
+- `/healthz` reports the version from the new VERSION file.
 
 ### v1.1.0 — 2026-12-16
 - Data migration: yes, schema 1 → 2 (adds a table for receipt scans). It runs by itself during the update, after a backup. Manual steps: none.

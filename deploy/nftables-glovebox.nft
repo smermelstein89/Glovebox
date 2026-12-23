@@ -1,7 +1,7 @@
 #!/usr/sbin/nft -f
-# Only accept Glovebox's port from your own networks. install.sh writes a filled-in copy to
-# /etc/glovebox/nftables-glovebox.nft; apply it with:  nft -f /etc/glovebox/nftables-glovebox.nft
-# (or use the same rule in the Proxmox firewall for this container instead).
+# Optional firewall rule: only accept Glovebox's port from your own networks.
+# Copy it, replace @PORT@ (8038) and @NETS4@ (e.g. 192.168.38.0/24, 127.0.0.0/8), then: nft -f <file>
+# Or make the same rule in the Proxmox firewall for this container instead.
 table inet glovebox
 delete table inet glovebox
 table inet glovebox {

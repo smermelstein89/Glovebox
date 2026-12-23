@@ -1,10 +1,7 @@
-"""Single source of truth for the app and data versions."""
+"""App and data versions. The app version lives in the VERSION file at the top of the repo."""
+from pathlib import Path
 
-__version__ = "1.1.0"
+__version__ = (Path(__file__).resolve().parent.parent / "VERSION").read_text().strip()
 
 # Bump when the database layout changes, and add a migration in storage.MIGRATIONS.
 SCHEMA_VERSION = 2
-
-# Minimum container resources for this version (checked by glovebox-update).
-MIN_RAM_MB = 384
-MIN_FREE_DISK_MB = 300

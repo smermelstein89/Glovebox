@@ -7,7 +7,7 @@
 <div class="card stack">
   <h2>To allow it</h2>
   <p>In the Glovebox container's console, run:</p>
-  <pre class="copy">sed -i 's|^ALLOWED_NETWORKS=.*|&amp;,{{ suggest }}|' /etc/glovebox/glovebox.env
+  <pre class="copy">sed -i 's|^ALLOWED_NETWORKS=.*|&amp;,{{ suggest }}|' /opt/glovebox/.env
 systemctl restart glovebox</pre>
   <p class="hint">Then reload this page. Allowed now: {{ nets }}.{% if suggest == '100.64.0.0/10' %} That address is Tailscale's, so this allows your Tailscale devices.{% endif %}</p>
 </div>
