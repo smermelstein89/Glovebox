@@ -1,0 +1,9 @@
+appsync 2.6.0 error log
+time (UTC):  20261225T041741Z
+app:         Glovebox (commit 68cf6b7)
+CT:          121
+error:       deploy/install.sh failed in CT 121 (/root/releases/glovebox-web-v1.0.0)
+
+----- installer output -----
+
+Error: Glovebox is already installed (1.0.2). To upgrade:  glovebox-update /root/glovebox-web-v1.0.0.zip
